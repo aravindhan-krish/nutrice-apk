@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Popsicle: mango body, pink drip top, wooden stick. Kept inside the 66dp safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#E8C38A"
+        android:pathData="M50,62h8v20a4,4 0,0 1,-8,0z" />
+    <path
+        android:fillColor="#F6A821"
+        android:pathData="M40,38a14,14 0,0 1,28,0V66H40Z" />
+    <path
+        android:fillColor="#F4B6C8"
+        android:pathData="M40,38a14,14 0,0 1,28,0v12c0,3 -4,3 -4,0v-4c0,-2 -4,-2 -4,0v8c0,3 -4,3 -4,0v-8c0,-2 -4,-2 -4,0v2c0,3 -4,3 -4,0v-2c0,-2 -4,-2 -4,0v5c0,3 -4,3 -4,0Z" />
+</vector>

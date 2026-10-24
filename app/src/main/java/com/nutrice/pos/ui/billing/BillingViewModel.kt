@@ -1,0 +1,89 @@
+package com.nutrice.pos.ui.billing
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.nutrice.pos.data.BillRepository
+import com.nutrice.pos.data.ItemDao
+import com.nutrice.pos.data.ItemWithStock
+import com.nutrice.pos.domain.CartLine
+import com.nutrice.pos.domain.Category
+import com.nutrice.pos.domain.PayMethod
+import com.nutrice.pos.domain.Payment
+import com.nutrice.pos.domain.rupees
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class CartState(
+    val category: Category = Category.P25,
+    val lines: List<CartLine> = emptyList(),
+    val method: PayMethod = PayMethod.CASH,
+    /** Cash part typed for a split payment. */
+    val splitCash: String = "",
+    /** Cash handed over by the customer, for the change line. Null = exact. */
+    val received: Long? = null,
+    val saving: Boolean = false,
+    val message: String? = null,
+) {
+    val total: Long get() = lines.sumOf { it.amount }
+    val count: Int get() = lines.sumOf { it.qty }
+    val payment: Payment? get() = Payment.of(method, total, splitCash.toLongOrNull())
+    val canCharge: Boolean get() = lines.isNotEmpty() && payment != null && !saving
+    fun qtyOf(itemId: Long): Int = lines.firstOrNull { it.itemId == itemId }?.qty ?: 0
+}
+
+class BillingViewModel(items: ItemDao, private val bills: BillRepository, private val staff: () -> String) : ViewModel() {
+
+    val menu: StateFlow<List<ItemWithStock>> =
+        items.observeVisible().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val _cart = MutableStateFlow(CartState())
+    val cart: StateFlow<CartState> = _cart.asStateFlow()
+
+    fun pickCategory(c: Category) = _cart.update { it.copy(category = c) }
+
+    fun add(item: ItemWithStock) = change(item.item.id, item.item.name, item.item.price, +1)
+
+    fun change(itemId: Long, name: String, price: Long, delta: Int) = _cart.update { s ->
+        val existing = s.lines.firstOrNull { it.itemId == itemId }
+        val lines = when {
+            existing == null && delta > 0 -> s.lines + CartLine(itemId, name, price, delta)
+            existing == null -> s.lines
+            else -> s.lines.mapNotNull { if (it.itemId == itemId) it.copy(qty = it.qty + delta).takeIf { l -> l.qty > 0 } else it }
+        }
+        s.copy(lines = lines, message = null)
+    }
+
+    fun clear() = _cart.update { it.copy(lines = emptyList(), splitCash = "", received = null) }
+
+    fun pickMethod(m: PayMethod) = _cart.update { it.copy(method = m) }
+
+    fun setSplitCash(text: String) = _cart.update { it.copy(splitCash = text.filter(Char::isDigit).take(6)) }
+
+    fun setReceived(amount: Long) = _cart.update { it.copy(received = amount) }
+
+    fun dismissMessage() = _cart.update { it.copy(message = null) }
+
+    fun charge() {
+        val s = _cart.value
+        val payment = s.payment ?: return
+        if (!s.canCharge) return
+        _cart.update { it.copy(saving = true) }
+        viewModelScope.launch {
+            runCatching { bills.save(s.lines, payment, staff = staff()) }
+                .onSuccess { bill ->
+                    _cart.update {
+                        CartState(category = it.category, method = PayMethod.CASH, message = "Bill ${bill.billNo} saved · ${rupees(bill.total)} ${payment.method.label}")
+                    }
+                }
+                .onFailure { e ->
+                    // the cart stays on screen so nothing typed is lost
+                    _cart.update { it.copy(saving = false, message = "Not saved: ${e.message ?: "unknown error"}") }
+                }
+        }
+    }
+}

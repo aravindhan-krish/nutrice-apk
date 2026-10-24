@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Backups shared from Android 8 and 9, where they live in the app's own folders. -->
+<paths>
+    <external-files-path name="backups" path="NutriceBackup/" />
+    <files-path name="backups_internal" path="NutriceBackup/" />
+</paths>

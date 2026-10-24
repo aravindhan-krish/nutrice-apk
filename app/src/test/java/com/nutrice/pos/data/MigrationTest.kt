@@ -1,0 +1,50 @@
+package com.nutrice.pos.data
+
+import android.content.Context
+import androidx.room.testing.MigrationTestHelper
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class MigrationTest {
+
+    @get:Rule
+    val helper = MigrationTestHelper(InstrumentationRegistry.getInstrumentation(), AppDatabase::class.java)
+
+    // absolute path: on Windows the helper compares the bare name with the full path and refuses it
+    private val dbPath get() = ApplicationProvider.getApplicationContext<Context>().getDatabasePath("migrate.db").absolutePath
+
+    @Test
+    fun v1BillsAndStockSurviveUpgradeToLatest() {
+        helper.createDatabase(dbPath, 1).use { db ->
+            db.execSQL("INSERT INTO item(id, name, category, price, color, low_stock, sort, hidden) VALUES (1, 'Mango', 'P25', 25, 0, 5, 0, 0)")
+            db.execSQL(
+                "INSERT INTO bill(id, bill_no, day, created_at, staff, total, discount, method, cash_amt, gpay_amt, status) " +
+                    "VALUES (1, 'NP-2026-000001', '2026-10-04', 0, 'Counter', 50, 0, 'CASH', 50, 0, 'PAID')",
+            )
+            db.execSQL("INSERT INTO stock_move(item_id, day, qty, type, created_at) VALUES (1, '2026-10-04', -2, 'SALE', 0)")
+        }
+
+        helper.runMigrationsAndValidate(dbPath, 3, true).use { db ->
+            db.query("SELECT bill_no, total FROM bill").use { c ->
+                c.moveToFirst()
+                assertEquals("NP-2026-000001", c.getString(0))
+                assertEquals(50, c.getInt(1))
+            }
+            db.query("SELECT SUM(qty), MAX(unit_cost) FROM stock_move").use { c ->
+                c.moveToFirst()
+                assertEquals(-2, c.getInt(0))
+                assertEquals(true, c.isNull(1))
+            }
+            db.query("SELECT COUNT(*) FROM expense").use { c -> c.moveToFirst(); assertEquals(0, c.getInt(0)) }
+            db.query("SELECT COUNT(*) FROM business_day").use { c -> c.moveToFirst(); assertEquals(0, c.getInt(0)) }
+        }
+    }
+}

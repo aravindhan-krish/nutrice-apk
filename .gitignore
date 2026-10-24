@@ -1,0 +1,18 @@
+*.iml
+.gradle
+/local.properties
+/.idea
+.DS_Store
+/build
+/app/build
+/captures
+.externalNativeBuild
+.cxx
+*.jks
+*.keystore
+.kotlin
+
+# emulator test screenshots
+/screenshots
+# the shop's real sales sheet: private business data, never pushed
+/details
