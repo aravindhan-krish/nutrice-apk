@@ -1,5 +1,30 @@
 package com.nutrice.pos.ui.billing
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.TextUnit
+import com.nutrice.pos.ui.theme.Motion
+import com.nutrice.pos.ui.theme.enter
+import com.nutrice.pos.ui.theme.exit
+import com.nutrice.pos.ui.theme.pop
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -68,6 +93,7 @@ import com.nutrice.pos.NutriceApp
 import com.nutrice.pos.data.ItemWithStock
 import com.nutrice.pos.domain.Category
 import com.nutrice.pos.domain.PayMethod
+import com.nutrice.pos.domain.flavourEmoji
 import com.nutrice.pos.domain.rupees
 import androidx.compose.runtime.rememberCoroutineScope
 import com.nutrice.pos.data.BusinessDayEntity
@@ -79,7 +105,7 @@ import kotlinx.coroutines.launch
 import com.nutrice.pos.ui.theme.Nutrice
 
 @Composable
-fun BillingScreen(modifier: Modifier = Modifier) {
+fun BillingScreen(modifier: Modifier = Modifier, onOpenStock: () -> Unit = {}) {
     val view = LocalView.current
     DisposableEffect(view) {
         view.keepScreenOn = true
@@ -95,13 +121,13 @@ fun BillingScreen(modifier: Modifier = Modifier) {
     when {
         dayLoad == null -> { Box(modifier.fillMaxSize()); return }
         dayLoad?.day == null -> {
-            ScreenFrame("Billing", modifier) {
+            ScreenFrame("Home", modifier) {
                 OpenDayCard({ float -> scope.launch { runCatching { app.days.open(float, app.signedInLabel()) } } })
             }
             return
         }
         dayLoad?.day?.isClosed == true -> {
-            ScreenFrame("Billing", modifier) {
+            ScreenFrame("Home", modifier) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text("Today is closed. Billing opens again tomorrow.", fontSize = 18.sp, color = Nutrice.Muted)
                 }
@@ -112,10 +138,16 @@ fun BillingScreen(modifier: Modifier = Modifier) {
     val menu by vm.menu.collectAsStateWithLifecycle()
     val cart by vm.cart.collectAsStateWithLifecycle()
     var showCart by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
     val snackbar = remember { SnackbarHostState() }
+    val haptic = LocalHapticFeedback.current
 
     LaunchedEffect(cart.message) {
-        cart.message?.let { snackbar.showSnackbar(it); vm.dismissMessage() }
+        cart.message?.let {
+            haptic.performHapticFeedback(if (cart.savedOk) HapticFeedbackType.Confirm else HapticFeedbackType.Reject)
+            snackbar.showSnackbar(it)
+            vm.dismissMessage()
+        }
     }
     LaunchedEffect(cart.lines.isEmpty()) { if (cart.lines.isEmpty()) showCart = false }
 
@@ -125,22 +157,39 @@ fun BillingScreen(modifier: Modifier = Modifier) {
             if (!wide && showCart) {
                 CartPanel(cart, vm, Modifier.fillMaxSize(), onBack = { showCart = false })
             } else {
-                ScreenFrame("Billing", Modifier.weight(1f)) {
+                ScreenFrame("Home", Modifier.weight(1f)) {
+                    OutlinedTextField(
+                        query, { query = it },
+                        placeholder = { Text("Search flavours") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp).fillMaxWidth(),
+                    )
                     CategoryTabs(cart.category, menu, vm::pickCategory)
-                    LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 160.dp),
-                        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 24.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        items(menu.filter { it.item.category == cart.category.name }, key = { it.item.id }) { item ->
-                            val qty = cart.qtyOf(item.item.id)
-                            // selling past zero means the count is wrong; only the owner can allow it
-                            FlavourTile(item, qty) { if (item.stock - qty > 0) vm.add(item) else gate.run { vm.add(item) } }
+                    if (menu.isNotEmpty() && menu.all { it.stock <= 0 }) NoStockBanner(onOpenStock)
+                    Crossfade(cart.category, Modifier.weight(1f), animationSpec = enter(), label = "priceGroup") { category ->
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(minSize = 160.dp),
+                            contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 24.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            // a search spans every category, so the tabs don't hide a match
+                            val shown = if (query.isBlank()) menu.filter { it.item.category == category.name }
+                                else menu.filter { it.item.name.contains(query.trim(), ignoreCase = true) }
+                            items(shown, key = { it.item.id }) { item ->
+                                val qty = cart.qtyOf(item.item.id)
+                                // selling past zero means the count is wrong; only the owner can allow it
+                                FlavourTile(item, qty) { if (item.stock - qty > 0) vm.add(item) else gate.run { vm.add(item) } }
+                            }
                         }
                     }
-                    if (!wide && cart.lines.isNotEmpty()) {
+                    AnimatedVisibility(
+                        visible = !wide && cart.lines.isNotEmpty(),
+                        enter = slideInVertically(enter(Motion.SCREEN)) { it } + fadeIn(enter()),
+                        exit = slideOutVertically(exit(Motion.SCREEN)) { it } + fadeOut(exit()),
+                    ) {
                         Button(
                             onClick = { showCart = true },
                             modifier = Modifier.fillMaxWidth().padding(16.dp).height(60.dp),
@@ -162,6 +211,19 @@ fun BillingScreen(modifier: Modifier = Modifier) {
 
 /** Wraps the day row so "still loading" (null) differs from "not opened" (day == null). */
 private data class DayLoad(val day: BusinessDayEntity?)
+
+/** First run: every tile reads "Out of stock" until stock is entered, so say what to do. */
+@Composable
+private fun NoStockBanner(onOpenStock: () -> Unit) {
+    Row(
+        Modifier.padding(horizontal = 24.dp, vertical = 4.dp).fillMaxWidth()
+            .background(Color(0xFFFFF1D6), RoundedCornerShape(16.dp)).padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("No stock entered yet. Add today's pieces so tiles show what is left.", fontSize = 14.sp, color = Color(0xFF7A4B00), modifier = Modifier.weight(1f))
+        TextButton(onClick = onOpenStock) { Text("Go to Stock", fontWeight = FontWeight.Bold, color = Nutrice.PurpleDeep) }
+    }
+}
 
 @Composable
 private fun CategoryTabs(current: Category, menu: List<ItemWithStock>, onPick: (Category) -> Unit) {
@@ -191,9 +253,14 @@ private fun CategoryTabs(current: Category, menu: List<ItemWithStock>, onPick: (
 private fun FlavourTile(item: ItemWithStock, qty: Int, onAdd: () -> Unit) {
     val left = item.stock - qty
     val out = left <= 0
-    Box {
+    val press = remember { MutableInteractionSource() }
+    val pressed by press.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.96f else 1f, if (pressed) enter(Motion.QUICK) else pop(), label = "tilePress")
+    val haptic = LocalHapticFeedback.current
+    Box(Modifier.graphicsLayer { scaleX = scale; scaleY = scale }) {
         Surface(
-            onClick = onAdd,
+            onClick = { haptic.performHapticFeedback(HapticFeedbackType.VirtualKey); onAdd() },
+            interactionSource = press,
             shape = RoundedCornerShape(20.dp),
             color = if (qty > 0) Color(0xFFFFF6E6) else if (out) Color(0xFFF7F2F9) else Color.White,
             border = BorderStroke(2.dp, if (qty > 0) Nutrice.Mango else Nutrice.Lilac),
@@ -204,7 +271,9 @@ private fun FlavourTile(item: ItemWithStock, qty: Int, onAdd: () -> Unit) {
         ) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.SpaceBetween) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Box(Modifier.size(38.dp).background(Color(item.item.color).copy(alpha = if (out) 0.4f else 1f), CircleShape))
+                    val emoji = flavourEmoji(item.item.name)
+                    if (emoji != null) Text(emoji, fontSize = 30.sp, modifier = Modifier.graphicsLayer { alpha = if (out) 0.4f else 1f })
+                    else Box(Modifier.size(38.dp).background(Color(item.item.color).copy(alpha = if (out) 0.4f else 1f), CircleShape))
                     Text(item.item.name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (out) Nutrice.Muted else Nutrice.Ink)
                 }
                 Row(verticalAlignment = Alignment.Bottom) {
@@ -217,13 +286,18 @@ private fun FlavourTile(item: ItemWithStock, qty: Int, onAdd: () -> Unit) {
                 }
             }
         }
-        if (qty > 0) {
+        AnimatedVisibility(
+            visible = qty > 0,
+            modifier = Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-6).dp),
+            enter = scaleIn(pop()) + fadeIn(enter(Motion.QUICK)),
+            exit = scaleOut(exit(Motion.QUICK)) + fadeOut(exit(Motion.QUICK)),
+        ) {
             Box(
-                Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-6).dp).defaultMinSize(30.dp, 30.dp)
-                    .background(Nutrice.Mango, RoundedCornerShape(50)).padding(horizontal = 6.dp),
+                Modifier.defaultMinSize(30.dp, 30.dp).background(Nutrice.Mango, RoundedCornerShape(50)).padding(horizontal = 6.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text("$qty", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Nutrice.Plum)
+                // never shows 0 while the badge shrinks away
+                RollingText("${qty.coerceAtLeast(1)}", qty, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Nutrice.Plum)
             }
         }
     }
@@ -252,17 +326,21 @@ private fun CartPanel(cart: CartState, vm: BillingViewModel, modifier: Modifier,
         } else {
             LazyColumn(Modifier.weight(1f).padding(horizontal = 20.dp)) {
                 items(cart.lines, key = { it.itemId }) { line ->
+                  Column(Modifier.animateItem(fadeInSpec = enter(), placementSpec = enter(), fadeOutSpec = exit())) {
                     Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(line.name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                             Text("${rupees(line.unitPrice)} each", fontSize = 12.sp, color = Nutrice.Muted)
                         }
                         StepButton("−", "One less ${line.name}") { vm.change(line.itemId, line.name, line.unitPrice, -1) }
-                        Text("${line.qty}", Modifier.width(32.dp), fontSize = 17.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                        Box(Modifier.width(32.dp), contentAlignment = Alignment.Center) {
+                            RollingText("${line.qty}", line.qty, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        }
                         StepButton("+", "One more ${line.name}") { vm.change(line.itemId, line.name, line.unitPrice, +1) }
                         Text(rupees(line.amount), Modifier.width(64.dp), fontSize = 16.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End)
                     }
                     HorizontalDivider(color = Nutrice.Lilac)
+                  }
                 }
             }
         }
@@ -273,7 +351,7 @@ private fun CartPanel(cart: CartState, vm: BillingViewModel, modifier: Modifier,
         ) {
             Row(verticalAlignment = Alignment.Bottom) {
                 Text("Total", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                Text(rupees(cart.total), fontSize = 40.sp, fontWeight = FontWeight.ExtraBold, color = Nutrice.Purple)
+                RollingText(rupees(cart.total), cart.total, fontSize = 40.sp, fontWeight = FontWeight.ExtraBold, color = Nutrice.Purple)
             }
             PaymentPicker(cart.method, vm::pickMethod)
             when (cart.method) {
@@ -307,26 +385,53 @@ private fun StepButton(label: String, description: String, onClick: () -> Unit) 
     }
 }
 
+/** The purple highlight slides to the chosen option instead of jumping. */
 @Composable
 private fun PaymentPicker(current: PayMethod, onPick: (PayMethod) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().background(Nutrice.Lilac, RoundedCornerShape(16.dp)).padding(4.dp).selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        PayMethod.entries.forEach { m ->
-            val selected = m == current
-            Surface(
-                onClick = { onPick(m) },
-                shape = RoundedCornerShape(12.dp),
-                color = if (selected) Nutrice.Purple else Color.Transparent,
-                contentColor = if (selected) Color.White else Nutrice.PurpleDeep,
-                modifier = Modifier.weight(1f).height(48.dp).semantics { role = Role.RadioButton; this.selected = selected },
-            ) {
-                Box(contentAlignment = Alignment.Center) { Text(m.label, fontSize = 15.sp, fontWeight = FontWeight.Bold) }
+    val options = PayMethod.entries
+    BoxWithConstraints(Modifier.fillMaxWidth().background(Nutrice.Lilac, RoundedCornerShape(16.dp)).padding(4.dp)) {
+        val gap = 6.dp
+        val slot = (maxWidth - gap * (options.size - 1)) / options.size
+        val x by animateDpAsState((slot + gap) * options.indexOf(current), enter(), label = "payHighlight")
+        Box(Modifier.offset(x = x).width(slot).height(48.dp).background(Nutrice.Purple, RoundedCornerShape(12.dp)))
+        Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+            options.forEach { m ->
+                val selected = m == current
+                val textColor by animateColorAsState(if (selected) Color.White else Nutrice.PurpleDeep, enter(), label = "payText")
+                Surface(
+                    onClick = { onPick(m) },
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color.Transparent,
+                    modifier = Modifier.weight(1f).height(48.dp).semantics { role = Role.RadioButton; this.selected = selected },
+                ) {
+                    Box(contentAlignment = Alignment.Center) { Text(m.label, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = textColor) }
+                }
             }
         }
     }
 }
+
+/** Text that rolls up when [value] grows and down when it shrinks, so a changed number is noticed. */
+@Composable
+private fun RollingText(text: String, value: Long, fontSize: TextUnit, fontWeight: FontWeight, color: Color = Color.Unspecified) {
+    val slideIn = enter<IntOffset>()
+    val slideOut = exit<IntOffset>()
+    val fadeInSpec = enter<Float>()
+    val fadeOutSpec = exit<Float>()
+    AnimatedContent(
+        targetState = text to value,
+        transitionSpec = {
+            val up = targetState.second >= initialState.second
+            (slideInVertically(slideIn) { if (up) it else -it } + fadeIn(fadeInSpec)) togetherWith
+                (slideOutVertically(slideOut) { if (up) -it else it } + fadeOut(fadeOutSpec)) using SizeTransform(clip = true)
+        },
+        label = "rolling",
+    ) { (t, _) -> Text(t, fontSize = fontSize, fontWeight = fontWeight, color = color, maxLines = 1) }
+}
+
+@Composable
+private fun RollingText(text: String, value: Int, fontSize: TextUnit, fontWeight: FontWeight, color: Color = Color.Unspecified) =
+    RollingText(text, value.toLong(), fontSize, fontWeight, color)
 
 @Composable
 private fun CashDetail(cart: CartState, vm: BillingViewModel) {

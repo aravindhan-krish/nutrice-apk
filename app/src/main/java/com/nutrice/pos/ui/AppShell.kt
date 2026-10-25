@@ -59,10 +59,24 @@ import com.nutrice.pos.ui.expenses.ExpensesScreen
 import com.nutrice.pos.ui.reports.ReportsScreen
 import com.nutrice.pos.ui.settings.SettingsScreen
 import com.nutrice.pos.ui.stock.StockScreen
+import com.nutrice.pos.ui.theme.LocalReduceMotion
+import com.nutrice.pos.ui.theme.Motion
 import com.nutrice.pos.ui.theme.Nutrice
+import com.nutrice.pos.ui.theme.enter
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 
 enum class Dest(val label: String, @param:DrawableRes val icon: Int, val ownerOnly: Boolean = false) {
-    Billing("Billing", R.drawable.ic_nav_billing),
+    Billing("Home", R.drawable.ic_nav_billing),
     Bills("Bills", R.drawable.ic_nav_bills),
     Stock("Stock", R.drawable.ic_nav_stock),
     Expenses("Expenses", R.drawable.ic_nav_expenses),
@@ -97,14 +111,17 @@ fun AppShell() {
         if (maxWidth >= 600.dp) {
             Row(Modifier.fillMaxSize()) {
                 SideRail(dest, onLock = if (lockable) ({ app.role.value = null }) else null, onPick = open)
-                DestinationScreen(dest, Modifier.weight(1f))
+                AnimatedScreen(dest, Modifier.weight(1f)) { d -> DestinationScreen(d ?: dest, Modifier.fillMaxSize(), onOpenStock = { open(Dest.Stock) }) }
             }
         } else {
             Column(Modifier.fillMaxSize()) {
-                if (showMore) {
-                    MoreScreen(Modifier.weight(1f), onLock = if (lockable) ({ app.role.value = null }) else null, onPick = open)
-                } else {
-                    DestinationScreen(dest, Modifier.weight(1f))
+                // null = the More page, so it animates like any other screen
+                AnimatedScreen(if (showMore) null else dest, Modifier.weight(1f)) { d ->
+                    if (d == null) {
+                        MoreScreen(Modifier.fillMaxSize(), onLock = if (lockable) ({ app.role.value = null }) else null, onPick = open)
+                    } else {
+                        DestinationScreen(d, Modifier.fillMaxSize(), onOpenStock = { open(Dest.Stock) })
+                    }
                 }
                 Row(
                     Modifier.fillMaxWidth().background(Nutrice.Plum).navigationBarsPadding().height(72.dp).selectableGroup(),
@@ -145,10 +162,11 @@ private fun SideRail(current: Dest, onLock: (() -> Unit)?, onPick: (Dest) -> Uni
 
 @Composable
 private fun NavItem(label: String, @DrawableRes icon: Int, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val color = if (selected) Nutrice.Mango else Nutrice.OnPlum
+    val color by animateColorAsState(if (selected) Nutrice.Mango else Nutrice.OnPlum, enter(Motion.QUICK), label = "navText")
+    val bg by animateColorAsState(if (selected) Nutrice.Mango.copy(alpha = 0.18f) else Nutrice.Mango.copy(alpha = 0f), enter(Motion.STANDARD), label = "navBg")
     Column(
         modifier.clip(RoundedCornerShape(16.dp))
-            .background(if (selected) Nutrice.Mango.copy(alpha = 0.18f) else Color.Transparent)
+            .background(bg)
             .selectable(selected = selected, role = Role.Tab, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -187,10 +205,29 @@ fun ScreenFrame(
     }
 }
 
+/** Screens cross-fade with a small lift; nothing moves when Android "Remove animations" is on. */
 @Composable
-private fun DestinationScreen(dest: Dest, modifier: Modifier) {
+private fun AnimatedScreen(target: Dest?, modifier: Modifier, content: @Composable (Dest?) -> Unit) {
+    val reduce = LocalReduceMotion.current
+    AnimatedContent(
+        targetState = target,
+        modifier = modifier,
+        transitionSpec = {
+            if (reduce) {
+                EnterTransition.None togetherWith ExitTransition.None
+            } else {
+                (fadeIn(tween(Motion.SCREEN, easing = FastOutSlowInEasing)) + slideInVertically(tween(Motion.SCREEN, easing = FastOutSlowInEasing)) { it / 40 }) togetherWith
+                    fadeOut(tween((Motion.SCREEN * 0.7f).toInt(), easing = LinearOutSlowInEasing))
+            }
+        },
+        label = "screen",
+    ) { d -> content(d) }
+}
+
+@Composable
+private fun DestinationScreen(dest: Dest, modifier: Modifier, onOpenStock: () -> Unit) {
     when (dest) {
-        Dest.Billing -> BillingScreen(modifier)
+        Dest.Billing -> BillingScreen(modifier, onOpenStock)
         Dest.Bills -> BillsScreen(modifier)
         Dest.Stock -> StockScreen(modifier)
         Dest.Expenses -> ExpensesScreen(modifier)

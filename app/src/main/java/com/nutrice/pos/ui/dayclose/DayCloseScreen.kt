@@ -1,5 +1,8 @@
 package com.nutrice.pos.ui.dayclose
 
+import androidx.compose.animation.animateColorAsState
+import com.nutrice.pos.ui.theme.Motion
+import com.nutrice.pos.ui.theme.enter
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.BorderStroke
@@ -298,7 +301,10 @@ private fun DayBody(u: DayUi, isOwner: Boolean, vm: DayCloseViewModel) {
                 difference < 0 -> Triple("${rupees(-difference)} short of expected", Color(0xFFFFF1D6), Color(0xFF7A4B00))
                 else -> Triple("${rupees(difference)} more than expected", Color(0xFFE4ECFF), Color(0xFF1F3F9E))
             }
-            Text(text, Modifier.fillMaxWidth().background(bg, RoundedCornerShape(12.dp)).padding(12.dp), color = fg, fontWeight = FontWeight.Bold)
+            // the status blends between matches / short / over as the count is typed
+            val bgAnimated by animateColorAsState(bg, enter(Motion.SCREEN), label = "drawerBg")
+            val fgAnimated by animateColorAsState(fg, enter(Motion.SCREEN), label = "drawerFg")
+            Text(text, Modifier.fillMaxWidth().background(bgAnimated, RoundedCornerShape(12.dp)).padding(12.dp), color = fgAnimated, fontWeight = FontWeight.Bold)
         }
     }
     val close: @Composable (Modifier) -> Unit = { m ->

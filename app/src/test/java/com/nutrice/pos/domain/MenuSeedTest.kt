@@ -24,6 +24,11 @@ class MenuSeedTest {
     }
 
     @Test
+    fun everySeedFlavourHasAPicture() {
+        assertEquals(emptyList<String>(), MenuSeed.items.map { it.name }.filter { flavourEmoji(it) == null })
+    }
+
+    @Test
     fun priceComesFromCategory() {
         assertEquals(40L, MenuSeed.items.first { it.name == "Badam Kulfi" }.price)
         assertEquals(10L, MenuSeed.items.first { it.name == "Grape" }.price)

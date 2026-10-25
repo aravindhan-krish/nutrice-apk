@@ -3,6 +3,7 @@ package com.nutrice.pos.ui.theme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 
 /** Brand colours taken from the Nutrice logo and menu boards. */
@@ -41,5 +42,7 @@ private val Colors = lightColorScheme(
 // shortcut: system font for now, bundle Baloo 2 + Inter in res/font before release
 @Composable
 fun NutriceTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = Colors, content = content)
+    CompositionLocalProvider(LocalReduceMotion provides rememberReduceMotion()) {
+        MaterialTheme(colorScheme = Colors, content = content)
+    }
 }

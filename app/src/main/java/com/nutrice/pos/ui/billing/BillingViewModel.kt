@@ -28,6 +28,8 @@ data class CartState(
     val received: Long? = null,
     val saving: Boolean = false,
     val message: String? = null,
+    /** True when [message] reports a saved bill (success haptic), false for errors. */
+    val savedOk: Boolean = false,
 ) {
     val total: Long get() = lines.sumOf { it.amount }
     val count: Int get() = lines.sumOf { it.qty }
@@ -66,7 +68,7 @@ class BillingViewModel(items: ItemDao, private val bills: BillRepository, privat
 
     fun setReceived(amount: Long) = _cart.update { it.copy(received = amount) }
 
-    fun dismissMessage() = _cart.update { it.copy(message = null) }
+    fun dismissMessage() = _cart.update { it.copy(message = null, savedOk = false) }
 
     fun charge() {
         val s = _cart.value
@@ -77,7 +79,7 @@ class BillingViewModel(items: ItemDao, private val bills: BillRepository, privat
             runCatching { bills.save(s.lines, payment, staff = staff()) }
                 .onSuccess { bill ->
                     _cart.update {
-                        CartState(category = it.category, method = PayMethod.CASH, message = "Bill ${bill.billNo} saved · ${rupees(bill.total)} ${payment.method.label}")
+                        CartState(category = it.category, method = PayMethod.CASH, message = "Bill ${bill.billNo} saved · ${rupees(bill.total)} ${payment.method.label}", savedOk = true)
                     }
                 }
                 .onFailure { e ->

@@ -71,3 +71,20 @@ object MenuSeed {
 
     fun inCategory(category: Category): List<MenuItem> = items.filter { it.category == category }
 }
+
+/** Picture for the billing tile, keyed by name so items stored in Room find theirs; null for items added later. */
+fun flavourEmoji(name: String): String? = FLAVOUR_EMOJI[name]
+
+private val FLAVOUR_EMOJI = mapOf(
+    "Grape" to "🍇", "Pineapple" to "🍍", "Passion Fruit" to "🍹", "Litchi" to "🍒", "Salt" to "🧂",
+    "Guava" to "🍐", "Green Apple" to "🍏",
+    "Black Currant" to "🫐", "Black Forest" to "🍰", "Red Velvet" to "🎂", "Cotton Candy" to "🍭",
+    "Boost" to "🥤", "Chikku" to "🥔", "Tender Coconut" to "🥥", "Butterscotch" to "🍮", "Milky" to "🥛",
+    "Spanish Delight" to "🍨", "Chocolate" to "🍫", "Mango" to "🥭", "Strawberry" to "🍓",
+    "Jack Fruit" to "🍈", "Blueberry" to "🫐", "Pista" to "🥜", "Dark Fantasy" to "🍪", "Oreo" to "🍪",
+    "Snickers" to "🥜", "Dairy Milk" to "🍫", "Kitkat" to "🍫", "Avocado" to "🥑", "Avil Milk" to "🥛",
+    "Semiya" to "🍜", "Sitafal" to "🍈",
+    "Kunafa Pistachio" to "🥜", "Lotus Biscoff" to "🍪", "Ferrero Rocher" to "🌰", "Dry Fruit" to "🌰",
+    "Badam Kulfi" to "🌰", "Mava Kulfi" to "🍦", "Nutrice Kulfi" to "🍦", "Pista Kulfi" to "🥜",
+    "Snow Dragon" to "🐉", "Chocolate Pop" to "🍫", "Bounty" to "🥥", "Ki Berry" to "🥝",
+)

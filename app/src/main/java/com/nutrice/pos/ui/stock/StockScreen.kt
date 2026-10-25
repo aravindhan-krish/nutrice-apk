@@ -1,5 +1,8 @@
 package com.nutrice.pos.ui.stock
 
+import androidx.compose.animation.core.animateFloatAsState
+import com.nutrice.pos.ui.theme.Motion
+import com.nutrice.pos.ui.theme.enter
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -139,9 +142,10 @@ private fun StockLine(row: StockRow, onClick: () -> Unit) {
             Text(row.item.name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             Text("${row.stock}", fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(44.dp))
             if (LocalConfiguration.current.screenWidthDp >= 600) {
+                val fill by animateFloatAsState((row.stock.coerceIn(0, 40) / 40f).coerceAtLeast(0.04f), enter(Motion.SCREEN), label = "stockBar")
                 Box(Modifier.width(120.dp).height(8.dp).background(Nutrice.Lilac, RoundedCornerShape(50))) {
                     Box(
-                        Modifier.fillMaxHeight().fillMaxWidth((row.stock.coerceIn(0, 40) / 40f).coerceAtLeast(0.04f))
+                        Modifier.fillMaxHeight().fillMaxWidth(fill)
                             .background(if (out) Nutrice.Danger else if (low) Color(0xFFC9820F) else Nutrice.Purple, RoundedCornerShape(50)),
                     )
                 }

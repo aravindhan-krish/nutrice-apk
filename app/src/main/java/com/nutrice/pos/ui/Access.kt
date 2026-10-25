@@ -48,9 +48,19 @@ import com.nutrice.pos.data.SettingKey
 import com.nutrice.pos.domain.Pin
 import com.nutrice.pos.domain.Role
 import com.nutrice.pos.ui.theme.Nutrice
+import com.nutrice.pos.ui.theme.rememberShake
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 
 @Composable
-private fun PinField(pin: String, onChange: (String) -> Unit, error: Boolean, onDone: () -> Unit, onDark: Boolean = false) {
+private fun PinField(pin: String, onChange: (String) -> Unit, error: Boolean, onDone: () -> Unit, wrongCount: Int, onDark: Boolean = false) {
+    // each wrong PIN shakes the field and buzzes, so it is felt without reading the message
+    val shake = rememberShake(wrongCount)
+    val haptic = LocalHapticFeedback.current
+    LaunchedEffect(wrongCount) { if (wrongCount > 0) haptic.performHapticFeedback(HapticFeedbackType.Reject) }
     OutlinedTextField(
         value = pin,
         onValueChange = { onChange(it.filter(Char::isDigit).take(6)) },
@@ -66,7 +76,7 @@ private fun PinField(pin: String, onChange: (String) -> Unit, error: Boolean, on
             focusedLabelColor = Nutrice.Mango, unfocusedLabelColor = Nutrice.OnPlum,
             focusedBorderColor = Nutrice.Mango, unfocusedBorderColor = Nutrice.OnPlum,
         ) else OutlinedTextFieldDefaults.colors(),
-        modifier = Modifier.width(240.dp),
+        modifier = Modifier.width(240.dp).graphicsLayer { translationX = shake.dp.toPx() },
     )
 }
 
@@ -75,11 +85,12 @@ private fun PinField(pin: String, onChange: (String) -> Unit, error: Boolean, on
 fun LockScreen(settings: Map<String, String>, onUnlock: (Role) -> Unit) {
     var pin by rememberSaveable { mutableStateOf("") }
     var wrong by remember { mutableStateOf(false) }
+    var wrongs by remember { mutableIntStateOf(0) }
     val submit = {
         when {
             Pin.verify(pin, settings[SettingKey.OWNER_PIN]) -> onUnlock(Role.OWNER)
             Pin.verify(pin, settings[SettingKey.STAFF_PIN]) -> onUnlock(Role.STAFF)
-            else -> { wrong = true; pin = "" }
+            else -> { wrong = true; wrongs++; pin = "" }
         }
     }
     Box(Modifier.fillMaxSize().background(Nutrice.Plum).imePadding(), contentAlignment = Alignment.Center) {
@@ -89,7 +100,7 @@ fun LockScreen(settings: Map<String, String>, onUnlock: (Role) -> Unit) {
                 modifier = Modifier.size(120.dp).clip(CircleShape).border(4.dp, Nutrice.Mango, CircleShape),
             )
             Text("Enter your PIN", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
-            PinField(pin, { pin = it; wrong = false }, wrong, onDone = submit, onDark = true)
+            PinField(pin, { pin = it; wrong = false }, wrong, onDone = submit, wrongCount = wrongs, onDark = true)
             if (wrong) Text("Wrong PIN", color = Color(0xFFFF9DB8), fontSize = 14.sp)
             Button(
                 onClick = submit,
@@ -116,13 +127,14 @@ fun rememberOwnerGate(): OwnerGate {
     pending?.let { action ->
         var pin by remember { mutableStateOf("") }
         var wrong by remember { mutableStateOf(false) }
+        var wrongs by remember { mutableIntStateOf(0) }
         val submit = {
             if (Pin.verify(pin, current[SettingKey.OWNER_PIN])) {
                 app.role.value = Role.OWNER
                 pending = null
                 action()
             } else {
-                wrong = true; pin = ""
+                wrong = true; wrongs++; pin = ""
             }
         }
         AlertDialog(
@@ -130,7 +142,7 @@ fun rememberOwnerGate(): OwnerGate {
             title = { Text("Owner PIN needed") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PinField(pin, { pin = it; wrong = false }, wrong, onDone = submit)
+                    PinField(pin, { pin = it; wrong = false }, wrong, onDone = submit, wrongCount = wrongs)
                     if (wrong) Text("Wrong PIN", color = Nutrice.Danger, fontSize = 13.sp)
                 }
             },

@@ -1,5 +1,8 @@
 package com.nutrice.pos.ui.expenses
 
+import androidx.compose.animation.core.animateFloatAsState
+import com.nutrice.pos.ui.theme.Motion
+import com.nutrice.pos.ui.theme.enter
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -130,7 +133,8 @@ fun ExpensesScreen(modifier: Modifier = Modifier) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Text(c.label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(80.dp))
                                     Box(Modifier.weight(1f).height(10.dp).background(Nutrice.Lilac, RoundedCornerShape(50))) {
-                                        Box(Modifier.fillMaxHeight().fillMaxWidth(amount.toFloat() / total).background(Nutrice.Purple, RoundedCornerShape(50)))
+                                        val fill by animateFloatAsState(amount.toFloat() / total, enter(Motion.SCREEN), label = "expenseBar")
+                                        Box(Modifier.fillMaxHeight().fillMaxWidth(fill).background(Nutrice.Purple, RoundedCornerShape(50)))
                                     }
                                     Text(rupees(amount), fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(80.dp))
                                 }
