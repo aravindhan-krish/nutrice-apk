@@ -1,5 +1,6 @@
 package com.nutrice.pos.ui.dayclose
 
+import com.nutrice.pos.ui.SoftDialogMotion
 import androidx.compose.animation.animateColorAsState
 import com.nutrice.pos.ui.theme.Motion
 import com.nutrice.pos.ui.theme.enter
@@ -105,6 +106,7 @@ data class DayUi(
     val cancelledAmount: Long,
     val cashExpenses: Long,
     val items: List<ItemSalesRow>,
+    val marginPaise: Long,
     val profitPaise: Long,
     val unclosed: List<String>,
 ) {
@@ -135,7 +137,7 @@ class DayCloseViewModel(private val app: NutriceApp) : ViewModel() {
             day = selected.value, isToday = selected.value == today, row = row,
             cash = row?.cashSales ?: s?.cash ?: 0, gpay = row?.gpaySales ?: s?.gpay ?: 0, bills = row?.bills ?: s?.bills ?: 0,
             cancelled = cancelled.size, cancelledAmount = cancelled.sumOf { it.bill.total },
-            cashExpenses = row?.cashExpenses ?: cashExp, items = items, profitPaise = 0, unclosed = emptyList(),
+            cashExpenses = row?.cashExpenses ?: cashExp, items = items, marginPaise = s?.margin ?: 0, profitPaise = 0, unclosed = emptyList(),
         )
     }
 
@@ -145,9 +147,8 @@ class DayCloseViewModel(private val app: NutriceApp) : ViewModel() {
         app.settings,
         app.days.observeUnclosedBefore(today.toString()),
     ) { u, costs, settings, unclosed ->
-        val share = settings?.get(SettingKey.SHOP_SHARE_PCT)?.toIntOrNull() ?: 30
         val oneDay = ReportCalculator.month(
-            YearMonth.from(u.day), u.day, listOf(DaySales(u.day, u.cash, u.gpay, u.bills)), costs.toCosts(), share, 0,
+            YearMonth.from(u.day), u.day, listOf(DaySales(u.day, u.cash, u.gpay, u.bills, u.marginPaise)), costs.toCosts(), 0,
         ).days.last()
         u.copy(profitPaise = oneDay.profitPaise, unclosed = unclosed.map { it.day })
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
@@ -358,7 +359,7 @@ private fun DayBody(u: DayUi, isOwner: Boolean, vm: DayCloseViewModel) {
     if (confirm) {
         AlertDialog(
             onDismissRequest = { confirm = false },
-            title = { Text("Close ${u.day.format(dayFormat)}?") },
+            title = { SoftDialogMotion(); Text("Close ${u.day.format(dayFormat)}?") },
             text = { Text("Counted ${rupees(counted)} against ${rupees(u.expected)} expected. After closing, no bills, cancels or expenses can be added for this day.") },
             confirmButton = { Button(onClick = { confirm = false; vm.close(counted) }) { Text("Close day") } },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text("Keep open") } },

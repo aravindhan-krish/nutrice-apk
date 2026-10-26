@@ -1,5 +1,7 @@
 package com.nutrice.pos.ui.stock
 
+import com.nutrice.pos.ui.SoftDialogMotion
+import com.nutrice.pos.ui.billing.cachedImage
 import androidx.compose.animation.core.animateFloatAsState
 import com.nutrice.pos.ui.theme.Motion
 import com.nutrice.pos.ui.theme.enter
@@ -51,7 +53,14 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nutrice.pos.NutriceApp
 import com.nutrice.pos.data.StockRepository
 import com.nutrice.pos.data.StockRow
-import com.nutrice.pos.domain.WasteReason
+import com.nutrice.pos.domain.Category
+import com.nutrice.pos.ui.billing.CategoryTabs
+import com.nutrice.pos.ui.billing.flavourImage
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import com.nutrice.pos.domain.rupees
 import com.nutrice.pos.ui.ChoicePills
 import com.nutrice.pos.ui.NumberField
@@ -81,14 +90,11 @@ class StockViewModel(private val stock: StockRepository) : ViewModel() {
     fun stockIn(row: StockRow, qty: Int, supplier: String, cost: Long?) =
         act("Added $qty ${row.item.name}") { stock.stockIn(row.item.id, qty, supplier, cost) }
 
-    fun waste(row: StockRow, qty: Int, reason: WasteReason) =
-        act("Wastage saved: $qty ${row.item.name}, ${reason.label}") { stock.waste(row.item.id, qty, reason) }
-
     fun adjust(row: StockRow, counted: Int) =
         act("${row.item.name} set to $counted") { stock.adjustTo(row.item.id, counted) }
 }
 
-private enum class Action(val label: String) { IN("Stock in"), WASTE("Wastage"), COUNT("Count") }
+private enum class Action(val label: String) { IN("Stock in"), COUNT("Count") }
 
 @Composable
 fun StockScreen(modifier: Modifier = Modifier) {
@@ -97,26 +103,27 @@ fun StockScreen(modifier: Modifier = Modifier) {
     val rows by vm.rows.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
     var selected by rememberSaveable { mutableStateOf<Long?>(null) }
+    var category by rememberSaveable { mutableStateOf(Category.P25) }
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(message) { message?.let { snackbar.showSnackbar(it); vm.dismissMessage() } }
 
+    val inStock = rows.filter { it.stock > 0 }
     val out = rows.count { it.stock <= 0 }
     val low = rows.count { it.stock > 0 && it.stock <= it.item.lowStock }
-    val wastedPcs = rows.sumOf { it.wastedToday }
-    val wastedRupees = rows.sumOf { it.wastedToday * it.item.price }
 
     Box(modifier.fillMaxSize()) {
         ScreenFrame("Stock") {
             Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    StatCard("In stock", "${inStock.size}", Modifier.weight(1f), note = "${inStock.sumOf { it.stock }} pcs")
                     StatCard("Out", "$out", Modifier.weight(1f), dark = true)
                     StatCard("Low", "$low", Modifier.weight(1f))
-                    StatCard("Wasted", "$wastedPcs", Modifier.weight(1f), note = "pcs today · ${rupees(wastedRupees)}")
                 }
-                Text("Tap a flavour to add stock, record wastage or correct the count.", fontSize = 13.sp, color = Nutrice.Muted)
+                Text("Tap a flavour to add stock or correct the count.", fontSize = 13.sp, color = Nutrice.Muted)
+                CategoryTabs(category, rows.map { it.item }, { category = it }, sidePadding = 0.dp)
                 Surface(shape = RoundedCornerShape(20.dp), color = Color.White, border = BorderStroke(1.5.dp, Nutrice.Lilac), modifier = Modifier.weight(1f).fillMaxWidth()) {
                     LazyColumn {
-                        items(rows, key = { it.item.id }) { row ->
+                        items(rows.filter { it.item.category == category.name }, key = { it.item.id }) { row ->
                             StockLine(row) { selected = row.item.id }
                             HorizontalDivider(color = Nutrice.Lilac)
                         }
@@ -138,7 +145,12 @@ private fun StockLine(row: StockRow, onClick: () -> Unit) {
     val low = !out && row.stock <= row.item.lowStock
     Surface(onClick = onClick, color = Color.White) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.size(28.dp).background(Color(row.item.color), CircleShape))
+            val photo = flavourImage(row.item.name)
+            if (photo != null) Image(
+                cachedImage(photo), contentDescription = null, contentScale = ContentScale.Crop,
+                modifier = Modifier.size(44.dp).clip(CircleShape).border(2.dp, Nutrice.Mango, CircleShape),
+            )
+            else Box(Modifier.size(44.dp).background(Color(row.item.color), CircleShape))
             Text(row.item.name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             Text("${row.stock}", fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(44.dp))
             if (LocalConfiguration.current.screenWidthDp >= 600) {
@@ -150,7 +162,6 @@ private fun StockLine(row: StockRow, onClick: () -> Unit) {
                     )
                 }
                 Text("sold ${row.soldToday}", fontSize = 13.sp, color = Nutrice.Muted, modifier = Modifier.width(64.dp))
-                Text(if (row.wastedToday > 0) "wasted ${row.wastedToday}" else "", fontSize = 13.sp, color = Nutrice.Muted, modifier = Modifier.width(80.dp))
             }
             val (label, bg, fg) = when {
                 out -> Triple("Out", Color(0xFFFCE4EC), Nutrice.Danger)
@@ -169,7 +180,6 @@ private fun StockDialog(row: StockRow, vm: StockViewModel, onDone: () -> Unit) {
     var qty by rememberSaveable { mutableStateOf("") }
     var supplier by rememberSaveable { mutableStateOf("") }
     var cost by rememberSaveable { mutableStateOf("") }
-    var reason by rememberSaveable { mutableStateOf(WasteReason.MELTED) }
     val n = qty.toIntOrNull()
     val valid = when (action) {
         Action.COUNT -> n != null
@@ -178,7 +188,7 @@ private fun StockDialog(row: StockRow, vm: StockViewModel, onDone: () -> Unit) {
 
     AlertDialog(
         onDismissRequest = onDone,
-        title = { Text("${row.item.name} · ${row.stock} in stock") },
+        title = { SoftDialogMotion(); Text("${row.item.name} · ${row.stock} in stock") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 ChoicePills(Action.entries, action, { it.label }, { action = it; qty = "" })
@@ -187,10 +197,6 @@ private fun StockDialog(row: StockRow, vm: StockViewModel, onDone: () -> Unit) {
                     Action.IN -> {
                         OutlinedTextField(supplier, { supplier = it }, label = { Text("Supplier (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         NumberField(cost, { cost = it }, "Cost per piece ₹ (optional)", Modifier.fillMaxWidth(), maxDigits = 4)
-                    }
-                    Action.WASTE -> {
-                        ChoicePills(WasteReason.entries, reason, { it.label }, { reason = it })
-                        if (n != null && n > 0) Text("Loss ${rupees(n * row.item.price)}", color = Nutrice.Danger, fontSize = 14.sp)
                     }
                     Action.COUNT -> Text("Owner only. The difference is logged as an adjustment.", fontSize = 13.sp, color = Nutrice.Muted)
                 }
@@ -201,7 +207,6 @@ private fun StockDialog(row: StockRow, vm: StockViewModel, onDone: () -> Unit) {
                 val q = n ?: return@Button
                 when (action) {
                     Action.IN -> { vm.stockIn(row, q, supplier, cost.toLongOrNull()); onDone() }
-                    Action.WASTE -> { vm.waste(row, q, reason); onDone() }
                     Action.COUNT -> gate.run { vm.adjust(row, q); onDone() }
                 }
             }) { Text("Save") }

@@ -6,7 +6,6 @@ import com.nutrice.pos.domain.CartLine
 import com.nutrice.pos.domain.ExpenseCategory
 import com.nutrice.pos.domain.PayMethod
 import com.nutrice.pos.domain.Payment
-import com.nutrice.pos.domain.WasteReason
 import com.nutrice.pos.ui.expenses.byCategory
 import java.time.LocalDateTime
 import kotlinx.coroutines.flow.first
@@ -46,17 +45,15 @@ class StockAndExpenseTest {
     private suspend fun mangoRow() = stock.observeRows().first().first { it.item.id == mango.id }
 
     @Test
-    fun ledgerAddsUpStockInSalesWasteAndCount() = runBlocking {
+    fun ledgerAddsUpStockInSalesAndCount() = runBlocking {
         stock.stockIn(mango.id, 40, "Nutrice depot", 15)
         BillRepository(db) { clock }.save(listOf(CartLine(mango.id, mango.name, mango.price, 3)), Payment(PayMethod.CASH, 75, 0), "Staff")
-        stock.waste(mango.id, 2, WasteReason.MELTED)
 
         val row = mangoRow()
-        assertEquals(35, row.stock)
+        assertEquals(37, row.stock)
         assertEquals(3, row.soldToday)
-        assertEquals(2, row.wastedToday)
 
-        assertEquals(-1, stock.adjustTo(mango.id, 34))
+        assertEquals(-3, stock.adjustTo(mango.id, 34))
         assertEquals(34, mangoRow().stock)
         assertEquals(0, stock.adjustTo(mango.id, 34))
     }
@@ -64,7 +61,6 @@ class StockAndExpenseTest {
     @Test
     fun badStockEntriesAreRejected() = runBlocking {
         assertTrue(runCatching { stock.stockIn(mango.id, 0, null, null) }.isFailure)
-        assertTrue(runCatching { stock.waste(mango.id, -1, WasteReason.BROKEN) }.isFailure)
         assertTrue(runCatching { stock.adjustTo(mango.id, -5) }.isFailure)
         assertEquals(0, mangoRow().stock)
     }

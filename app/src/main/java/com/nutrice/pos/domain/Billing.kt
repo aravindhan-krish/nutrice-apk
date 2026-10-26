@@ -2,6 +2,8 @@ package com.nutrice.pos.domain
 
 import java.text.NumberFormat
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private val inr = NumberFormat.getIntegerInstance(Locale.forLanguageTag("en-IN"))
@@ -9,7 +11,8 @@ private val inr = NumberFormat.getIntegerInstance(Locale.forLanguageTag("en-IN")
 /** Whole rupees as "₹1,234". */
 fun rupees(amount: Long): String = (if (amount < 0) "−₹" else "₹") + inr.format(kotlin.math.abs(amount))
 
-data class CartLine(val itemId: Long, val name: String, val unitPrice: Long, val qty: Int) {
+/** [costPaise] is the buying price per piece, saved on the bill for profit. */
+data class CartLine(val itemId: Long, val name: String, val unitPrice: Long, val qty: Int, val costPaise: Long = 0) {
     val amount: Long get() = unitPrice * qty
 }
 
@@ -18,24 +21,33 @@ enum class PayMethod(val label: String) { CASH("Cash"), GPAY("GPay"), SPLIT("Spl
 /** How a bill was paid. Cash + GPay always equals the bill total. */
 data class Payment(val method: PayMethod, val cash: Long, val gpay: Long) {
     companion object {
-        /** Returns null when a split does not add up to [total] or either part is not positive. */
-        fun of(method: PayMethod, total: Long, splitCash: Long? = null): Payment? = when (method) {
+        /**
+         * A split takes the GPay part; cash is the rest, so change handed back from the drawer is never counted as sales.
+         * Returns null when either part is not positive.
+         */
+        fun of(method: PayMethod, total: Long, splitGpay: Long? = null): Payment? = when (method) {
             PayMethod.CASH -> Payment(method, total, 0)
             PayMethod.GPAY -> Payment(method, 0, total)
-            PayMethod.SPLIT -> splitCash
+            PayMethod.SPLIT -> splitGpay
                 ?.takeIf { it in 1 until total }
-                ?.let { Payment(method, it, total - it) }
+                ?.let { Payment(method, total - it, it) }
         }
     }
 }
 
-/** Bill numbers restart every Indian financial year (April to March): NP-2026-000123. */
+/**
+ * Bill numbers are date, shift and the day's running count: 26OCT26-E014.
+ * M before 3 PM, E from 3 PM; the count runs across both shifts and restarts each day.
+ */
 object BillNumber {
-    fun fiscalYearStart(date: LocalDate): Int = if (date.monthValue >= 4) date.year else date.year - 1
+    private val dateFormat = DateTimeFormatter.ofPattern("ddMMMyy", Locale.ENGLISH)
 
-    fun counterName(fiscalYear: Int): String = "bill-fy$fiscalYear"
+    fun counterName(day: LocalDate): String = "bill-$day"
 
-    fun format(fiscalYear: Int, seq: Long): String = "NP-$fiscalYear-" + seq.toString().padStart(6, '0')
+    fun shift(at: LocalDateTime): Char = if (at.hour < 15) 'M' else 'E'
+
+    fun format(at: LocalDateTime, seq: Long): String =
+        at.format(dateFormat).uppercase(Locale.ENGLISH) + "-" + shift(at) + seq.toString().padStart(3, '0')
 }
 
 /** Day totals over paid bills only; cancelled bills are listed but never counted. */

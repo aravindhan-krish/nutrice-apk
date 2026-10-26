@@ -1,5 +1,6 @@
 package com.nutrice.pos.ui.theme
 
+import androidx.compose.animation.core.CubicBezierEasing
 import android.provider.Settings
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -47,11 +48,14 @@ fun <T> enter(ms: Int = Motion.STANDARD): FiniteAnimationSpec<T> =
 fun <T> exit(ms: Int = Motion.STANDARD): FiniteAnimationSpec<T> =
     if (LocalReduceMotion.current) snap() else tween((ms * 0.7f).toInt(), easing = LinearOutSlowInEasing)
 
-/** Lively but quick to settle: count badges and quantities. */
+/** Quick to settle and never overshoots: count badges, quantities, press release. */
 @Composable
 @ReadOnlyComposable
 fun <T> pop(): FiniteAnimationSpec<T> =
-    if (LocalReduceMotion.current) snap() else spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMediumLow)
+    if (LocalReduceMotion.current) snap() else spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)
+
+/** Icon swaps: scale 0.25 to 1 with a fade, emphasized easing, no overshoot. */
+val EmphasizedEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 
 /** Horizontal shake offset in dp, played each time [trigger] goes up (wrong PIN). */
 @Composable

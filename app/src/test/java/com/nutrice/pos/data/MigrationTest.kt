@@ -30,9 +30,10 @@ class MigrationTest {
                     "VALUES (1, 'NP-2026-000001', '2026-10-04', 0, 'Counter', 50, 0, 'CASH', 50, 0, 'PAID')",
             )
             db.execSQL("INSERT INTO stock_move(item_id, day, qty, type, created_at) VALUES (1, '2026-10-04', -2, 'SALE', 0)")
+            db.execSQL("INSERT INTO bill_line(bill_id, item_id, name, unit_price, qty) VALUES (1, 1, 'Mango', 25, 2)")
         }
 
-        helper.runMigrationsAndValidate(dbPath, 3, true).use { db ->
+        helper.runMigrationsAndValidate(dbPath, AppDatabase.VERSION, true).use { db ->
             db.query("SELECT bill_no, total FROM bill").use { c ->
                 c.moveToFirst()
                 assertEquals("NP-2026-000001", c.getString(0))
@@ -44,6 +45,8 @@ class MigrationTest {
                 assertEquals(true, c.isNull(1))
             }
             db.query("SELECT COUNT(*) FROM expense").use { c -> c.moveToFirst(); assertEquals(0, c.getInt(0)) }
+            // old bills pick up their rate's buying price: a ₹25 Mango cost ₹15
+            db.query("SELECT unit_cost_paise FROM bill_line").use { c -> c.moveToFirst(); assertEquals(1500, c.getInt(0)) }
             db.query("SELECT COUNT(*) FROM business_day").use { c -> c.moveToFirst(); assertEquals(0, c.getInt(0)) }
         }
     }

@@ -20,8 +20,8 @@ import kotlinx.coroutines.flow.first
 private val timeFormat = DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)
 private fun paise(p: Long): BigDecimal = BigDecimal.valueOf(p, 2)
 
-/** The month as five sheets: Sales (like the old Excel sheet), Bills, Items sold, Expenses, Wastage. */
-suspend fun monthSheets(db: AppDatabase, month: YearMonth, sharePct: Int, today: LocalDate = LocalDate.now()): List<Sheet> {
+/** The month as four sheets: Sales (like the old Excel sheet), Bills, Items sold, Expenses. */
+suspend fun monthSheets(db: AppDatabase, month: YearMonth, today: LocalDate = LocalDate.now()): List<Sheet> {
     val prefix = month.toString()
     val dayDao = db.dayDao()
     val costs = db.settingsDao().observeFixedCosts().first()
@@ -29,22 +29,22 @@ suspend fun monthSheets(db: AppDatabase, month: YearMonth, sharePct: Int, today:
     val expenses = db.expenseDao().observeMonth(prefix).first()
     val report = ReportCalculator.month(
         month, today,
-        dayDao.observeSales(prefix).first().map { DaySales(LocalDate.parse(it.day), it.cash, it.gpay, it.bills) },
-        costs, sharePct, expenses.sumOf { it.amount },
+        dayDao.observeSales(prefix).first().map { DaySales(LocalDate.parse(it.day), it.cash, it.gpay, it.bills, it.margin) },
+        costs, expenses.sumOf { it.amount },
     )
 
     val sales = Sheet(
         "Sales",
-        listOf(listOf("Date", "Day", "Bills", "Cash ₹", "GPay ₹", "Total ₹", "Shop share $sharePct% ₹", "Rent ₹", "EB ₹", "Profit ₹")) +
+        listOf(listOf("Date", "Day", "Bills", "Cash ₹", "GPay ₹", "Total ₹", "Margin ₹", "Rent ₹", "EB ₹", "Profit ₹")) +
             report.days.map { d ->
                 listOf(
                     d.day.toString(), d.day.dayOfWeek.name.lowercase().replaceFirstChar(Char::titlecase),
                     d.sales?.bills ?: 0, d.sales?.cash ?: 0, d.sales?.gpay ?: 0, d.sales?.total ?: 0,
-                    paise(d.sharePaise), paise(d.rentPaise), paise(d.ebPaise), paise(d.profitPaise),
+                    paise(d.marginPaise), paise(d.rentPaise), paise(d.ebPaise), paise(d.profitPaise),
                 )
             } +
             listOf(
-                listOf("Total", null, report.days.sumOf { it.sales?.bills ?: 0 }, report.cash, report.gpay, report.sales, paise(report.sharePaise), paise(report.rentPaise), paise(report.ebPaise), paise(report.profitPaise)),
+                listOf("Total", null, report.days.sumOf { it.sales?.bills ?: 0 }, report.cash, report.gpay, report.sales, paise(report.marginPaise), paise(report.rentPaise), paise(report.ebPaise), paise(report.profitPaise)),
                 emptyList(),
                 listOf("Expenses ₹", null, null, null, null, null, null, null, null, report.expenses),
                 listOf("Net profit ₹", null, null, null, null, null, null, null, null, paise(report.netPaise)),
@@ -76,10 +76,5 @@ suspend fun monthSheets(db: AppDatabase, month: YearMonth, sharePct: Int, today:
             },
     )
 
-    val wastage = Sheet(
-        "Wastage",
-        listOf(listOf("Flavour", "Pieces", "Loss ₹")) + dayDao.observeWastage(prefix).first().map { listOf(it.name, it.pcs, it.amount) },
-    )
-
-    return listOf(sales, bills, items, expenseSheet, wastage)
+    return listOf(sales, bills, items, expenseSheet)
 }

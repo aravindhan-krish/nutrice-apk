@@ -46,8 +46,7 @@ interface StockDao {
         """
         SELECT item.*,
             COALESCE((SELECT SUM(qty) FROM stock_move WHERE item_id = item.id), 0) AS stock,
-            COALESCE((SELECT -SUM(qty) FROM stock_move WHERE item_id = item.id AND day = :day AND type IN ('SALE', 'CANCEL')), 0) AS sold_today,
-            COALESCE((SELECT -SUM(qty) FROM stock_move WHERE item_id = item.id AND day = :day AND type = 'WASTE'), 0) AS wasted_today
+            COALESCE((SELECT -SUM(qty) FROM stock_move WHERE item_id = item.id AND day = :day AND type IN ('SALE', 'CANCEL')), 0) AS sold_today
         FROM item WHERE hidden = 0 ORDER BY sort
         """,
     )
@@ -170,7 +169,8 @@ interface DayDao {
     /** [prefix] is a month ("2026-10") or a single day ("2026-10-04"). */
     @Query(
         """
-        SELECT day, COALESCE(SUM(cash_amt), 0) AS cash, COALESCE(SUM(gpay_amt), 0) AS gpay, COUNT(*) AS bills
+        SELECT day, COALESCE(SUM(cash_amt), 0) AS cash, COALESCE(SUM(gpay_amt), 0) AS gpay, COUNT(*) AS bills,
+            COALESCE((SELECT SUM(l.qty * (l.unit_price * 100 - l.unit_cost_paise)) FROM bill_line l JOIN bill p ON p.id = l.bill_id WHERE p.status = 'PAID' AND p.day = bill.day), 0) AS margin
         FROM bill WHERE status = 'PAID' AND day LIKE :prefix || '%' GROUP BY day ORDER BY day
         """,
     )
@@ -178,7 +178,8 @@ interface DayDao {
 
     @Query(
         """
-        SELECT day, COALESCE(SUM(cash_amt), 0) AS cash, COALESCE(SUM(gpay_amt), 0) AS gpay, COUNT(*) AS bills
+        SELECT day, COALESCE(SUM(cash_amt), 0) AS cash, COALESCE(SUM(gpay_amt), 0) AS gpay, COUNT(*) AS bills,
+            COALESCE((SELECT SUM(l.qty * (l.unit_price * 100 - l.unit_cost_paise)) FROM bill_line l JOIN bill p ON p.id = l.bill_id WHERE p.status = 'PAID' AND p.day = bill.day), 0) AS margin
         FROM bill WHERE status = 'PAID' AND day = :day GROUP BY day
         """,
     )
@@ -186,23 +187,13 @@ interface DayDao {
 
     @Query(
         """
-        SELECT l.name AS name, SUM(l.qty) AS pcs, SUM(l.qty * l.unit_price) AS amount
+        SELECT l.name AS name, SUM(l.qty) AS pcs, SUM(l.qty * l.unit_price) AS amount, SUM(l.qty * (l.unit_price * 100 - l.unit_cost_paise)) AS margin
         FROM bill_line l JOIN bill b ON b.id = l.bill_id
         WHERE b.status = 'PAID' AND b.day LIKE :prefix || '%'
         GROUP BY l.name ORDER BY pcs DESC, amount DESC
         """,
     )
     fun observeItemSales(prefix: String): Flow<List<ItemSalesRow>>
-
-    @Query(
-        """
-        SELECT i.name AS name, -SUM(m.qty) AS pcs, -SUM(m.qty * i.price) AS amount
-        FROM stock_move m JOIN item i ON i.id = m.item_id
-        WHERE m.type = 'WASTE' AND m.day LIKE :prefix || '%'
-        GROUP BY i.name ORDER BY pcs DESC
-        """,
-    )
-    fun observeWastage(prefix: String): Flow<List<ItemSalesRow>>
 
     @Query("SELECT COALESCE(SUM(amount), 0) FROM expense WHERE day = :day AND method = 'CASH'")
     fun observeCashExpenses(day: String): Flow<Long>

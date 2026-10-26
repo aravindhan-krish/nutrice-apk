@@ -1,5 +1,6 @@
-package com.nutrice.pos.ui.settings
+﻿package com.nutrice.pos.ui.settings
 
+import com.nutrice.pos.ui.SoftDialogMotion
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -72,6 +74,7 @@ import com.nutrice.pos.domain.Pin
 import com.nutrice.pos.domain.Role
 import com.nutrice.pos.domain.rupees
 import com.nutrice.pos.ui.ChoicePills
+import com.nutrice.pos.ui.DatePickText
 import com.nutrice.pos.ui.NumberField
 import com.nutrice.pos.ui.ScreenFrame
 import com.nutrice.pos.ui.theme.Nutrice
@@ -110,11 +113,6 @@ class SettingsViewModel(private val app: NutriceApp) : ViewModel() {
 
     fun setText(key: String, value: String, label: String) = act("$label saved") { db.settingsDao().put(key, value.trim()) }
 
-    fun setShopShare(pct: Int) = act("Split saved") {
-        require(pct in 1..99) { "Share must be 1 to 99%" }
-        db.settingsDao().put(SettingKey.SHOP_SHARE_PCT, pct.toString())
-    }
-
     fun addFixedCost(kind: FixedCostKind, amount: Long, from: LocalDate) = act("${kind.label} saved") {
         require(amount >= 0) { "Amount cannot be negative" }
         db.settingsDao().insertFixedCost(FixedCostEntity(kind = kind.name, monthlyAmount = amount, fromDate = from.toString()))
@@ -143,35 +141,44 @@ private val swatches = listOf(0xFF6B3FA0, 0xFFF6A821, 0xFFE5407F, 0xFF8CCB4E, 0x
 fun SettingsScreen(modifier: Modifier = Modifier) {
     val app = LocalContext.current.applicationContext as NutriceApp
     val vm: SettingsViewModel = viewModel { SettingsViewModel(app) }
-    val items by vm.items.collectAsStateWithLifecycle()
     val costs by vm.fixedCosts.collectAsStateWithLifecycle()
     val settings by app.settings.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(message) { message?.let { snackbar.showSnackbar(it); vm.dismissMessage() } }
-    var category by rememberSaveable { mutableStateOf(Category.P25) }
     val s = settings ?: emptyMap()
-    val shown = items.filter { it.category == category.name }
 
     Box(modifier.fillMaxSize()) {
         ScreenFrame("Settings") {
-            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                if (maxWidth >= 840.dp) {
-                    Row(Modifier.fillMaxSize().padding(start = 24.dp, end = 24.dp, bottom = 24.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                        Card(Modifier.width(480.dp)) {
-                            MenuHeader(category, { category = it }, vm)
-                            LazyColumn(Modifier.weight(1f)) { menuRows(shown, vm) }
-                        }
-                        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                            OtherSections(s, costs, vm)
-                        }
-                    }
-                } else {
-                    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        item { Column(verticalArrangement = Arrangement.spacedBy(16.dp)) { OtherSections(s, costs, vm) } }
-                        item { MenuHeader(category, { category = it }, vm) }
-                        menuRows(shown, vm)
-                    }
+            Column(
+                Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Column(Modifier.widthIn(max = 720.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) { OtherSections(s, costs, vm) }
+            }
+        }
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(24.dp))
+    }
+}
+
+/** Flavours and prices, opened from More (moved out of Settings). */
+@Composable
+fun MenuScreen(modifier: Modifier = Modifier) {
+    val app = LocalContext.current.applicationContext as NutriceApp
+    val vm: SettingsViewModel = viewModel { SettingsViewModel(app) }
+    val items by vm.items.collectAsStateWithLifecycle()
+    val message by vm.message.collectAsStateWithLifecycle()
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(message) { message?.let { snackbar.showSnackbar(it); vm.dismissMessage() } }
+    var category by rememberSaveable { mutableStateOf(Category.P25) }
+    val shown = items.filter { it.category == category.name }
+
+    Box(modifier.fillMaxSize()) {
+        ScreenFrame("Menu") {
+            Box(Modifier.weight(1f).fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 24.dp), contentAlignment = Alignment.TopCenter) {
+                Card(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
+                    MenuHeader(category, { category = it }, vm)
+                    LazyColumn(Modifier.weight(1f)) { menuRows(shown, vm) }
                 }
             }
         }
@@ -230,8 +237,8 @@ private fun MenuRow(item: ItemEntity, vm: SettingsViewModel) {
         var price by remember { mutableStateOf(item.price.toString()) }
         AlertDialog(
             onDismissRequest = { editing = false },
-            title = { Text("Price of ${item.name}") },
-            text = { NumberField(price, { price = it }, "Price ₹", maxDigits = 4) },
+            title = { SoftDialogMotion(); Text("Price of ${item.name}") },
+            text = { NumberField(price, { price = it }, "Price â‚¹", maxDigits = 4) },
             confirmButton = {
                 Button(enabled = (price.toLongOrNull() ?: 0) > 0, onClick = { vm.setPrice(item, price.toLong()); editing = false }) { Text("Save") }
             },
@@ -248,12 +255,12 @@ private fun AddItemDialog(start: Category, onDismiss: () -> Unit, onSave: (Strin
     var color by rememberSaveable { mutableStateOf(swatches.first()) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Add flavour") },
+        title = { SoftDialogMotion(); Text("Add flavour") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 ChoicePills(Category.entries, category, { it.label }, { category = it; price = it.price.toString() })
-                NumberField(price, { price = it }, "Price ₹", maxDigits = 4)
+                NumberField(price, { price = it }, "Price â‚¹", maxDigits = 4)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     swatches.forEach { c ->
                         Surface(
@@ -283,20 +290,11 @@ private fun OtherSections(s: Map<String, String>, costs: List<FixedCostEntity>, 
             Text("No owner PIN yet: anyone can open Settings and cancel bills. Set one to lock the app.", fontSize = 13.sp, color = Nutrice.Danger)
         }
         PinRow("Owner", "Reports, prices, cancel bills, stock count", s[SettingKey.OWNER_PIN] != null) { pinFor = SettingKey.OWNER_PIN }
-        PinRow("Staff", "Billing, stock in, wastage, expenses", s[SettingKey.STAFF_PIN] != null, onRemove = vm::removeStaffPin) { pinFor = SettingKey.STAFF_PIN }
+        PinRow("Staff", "Billing, stock in, expenses", s[SettingKey.STAFF_PIN] != null, onRemove = vm::removeStaffPin) { pinFor = SettingKey.STAFF_PIN }
     }
     TextSetting("Shop and bill header", "Shop name", s[SettingKey.SHOP_NAME] ?: "Nutrice Panagudi") { vm.setText(SettingKey.SHOP_NAME, it, "Shop name") }
     TextSetting(null, "GPay UPI ID", s[SettingKey.UPI_ID].orEmpty()) { vm.setText(SettingKey.UPI_ID, it, "UPI ID") }
     FixedCosts(costs, vm)
-    Card {
-        Title("Revenue split")
-        var pct by remember(s[SettingKey.SHOP_SHARE_PCT]) { mutableStateOf(s[SettingKey.SHOP_SHARE_PCT] ?: "30") }
-        Text("Shop keeps ${pct.ifEmpty { "?" }}% of sales; the supplier gets the rest.", fontSize = 14.sp)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            NumberField(pct, { pct = it }, "Shop share %", Modifier.width(160.dp), maxDigits = 2)
-            Button(onClick = { vm.setShopShare(pct.toIntOrNull() ?: 0) }) { Text("Save") }
-        }
-    }
     BackupCard()
     pinFor?.let { key ->
         SetPinDialog(if (key == SettingKey.OWNER_PIN) "Owner PIN" else "Staff PIN", onDismiss = { pinFor = null }) { vm.setPin(key, it); pinFor = null }
@@ -307,7 +305,7 @@ private fun OtherSections(s: Map<String, String>, costs: List<FixedCostEntity>, 
 private fun PinRow(name: String, rights: String, isSet: Boolean, onRemove: (() -> Unit)? = null, onSet: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f)) {
-            Text(name + if (isSet) " · set" else " · not set", fontWeight = FontWeight.Bold)
+            Text(name + if (isSet) " Â· set" else " Â· not set", fontWeight = FontWeight.Bold)
             Text(rights, fontSize = 12.sp, color = Nutrice.Muted)
         }
         if (isSet && onRemove != null) TextButton(onClick = onRemove) { Text("Remove", color = Nutrice.Danger) }
@@ -322,10 +320,10 @@ private fun SetPinDialog(title: String, onDismiss: () -> Unit, onSave: (String) 
     val ok = Pin.isValid(pin) && pin == again
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title) },
+        title = { SoftDialogMotion(); Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("New PIN (4–6 digits)" to pin, "Type it again" to again).forEachIndexed { i, (label, v) ->
+                listOf("New PIN (4â€“6 digits)" to pin, "Type it again" to again).forEachIndexed { i, (label, v) ->
                     OutlinedTextField(
                         value = v,
                         onValueChange = { t -> val d = t.filter(Char::isDigit).take(6); if (i == 0) pin = d else again = d },
@@ -365,10 +363,10 @@ private fun FixedCosts(costs: List<FixedCostEntity>, vm: SettingsViewModel) {
             val current = history.firstOrNull()
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(if (current == null) "${kind.label} · not set" else "${kind.label} · ${rupees(current.monthlyAmount)} / month", fontWeight = FontWeight.Bold)
+                    Text(if (current == null) "${kind.label} Â· not set" else "${kind.label} Â· ${rupees(current.monthlyAmount)} / month", fontWeight = FontWeight.Bold)
                     current?.let { c ->
                         val before = history.getOrNull(1)
-                        Text("From ${c.fromDate}" + (before?.let { " · was ${rupees(it.monthlyAmount)}" } ?: ""), fontSize = 12.sp, color = Nutrice.Muted)
+                        Text("From ${c.fromDate}" + (before?.let { " Â· was ${rupees(it.monthlyAmount)}" } ?: ""), fontSize = 12.sp, color = Nutrice.Muted)
                     }
                 }
                 OutlinedButton(onClick = { editing = kind }) { Text("Change") }
@@ -378,21 +376,20 @@ private fun FixedCosts(costs: List<FixedCostEntity>, vm: SettingsViewModel) {
     }
     editing?.let { kind ->
         var amount by remember { mutableStateOf("") }
-        var from by remember { mutableStateOf(LocalDate.now().toString()) }
-        val date = runCatching { LocalDate.parse(from) }.getOrNull()
+        var date by remember { mutableStateOf(LocalDate.now()) }
         AlertDialog(
             onDismissRequest = { editing = null },
-            title = { Text("${kind.label} per month") },
+            title = { SoftDialogMotion(); Text("${kind.label} per month") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    NumberField(amount, { amount = it }, "Amount ₹ per month")
-                    OutlinedTextField(from, { from = it }, label = { Text("From date (YYYY-MM-DD)") }, singleLine = true, isError = date == null)
+                    NumberField(amount, { amount = it }, "Amount â‚¹ per month")
+                    DatePickText(date, "From ${date.format(fromFormat)}", { date = it }, color = Nutrice.Purple, allowFuture = true)
                     Text("Earlier days keep the old amount.", fontSize = 12.sp, color = Nutrice.Muted)
                 }
             },
             confirmButton = {
-                Button(enabled = amount.toLongOrNull() != null && date != null, onClick = {
-                    vm.addFixedCost(kind, amount.toLong(), date ?: LocalDate.now()); editing = null
+                Button(enabled = amount.toLongOrNull() != null, onClick = {
+                    vm.addFixedCost(kind, amount.toLong(), date); editing = null
                 }) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { editing = null }) { Text("Cancel") } },
@@ -400,6 +397,7 @@ private fun FixedCosts(costs: List<FixedCostEntity>, vm: SettingsViewModel) {
     }
 }
 
+private val fromFormat = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
 private val backupStamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
 private val backupShown = DateTimeFormatter.ofPattern("d MMM yyyy, h:mm a", Locale.ENGLISH)
 
@@ -432,9 +430,9 @@ private fun BackupCard() {
         val latest = backups?.firstOrNull()
         Text(
             when {
-                backups == null -> "Checking backups…"
+                backups == null -> "Checking backupsâ€¦"
                 latest == null -> "No backup yet. One is made every time a day is closed."
-                else -> "Last backup ${latest.whenMade()} · ${backups!!.size} kept (newest 30)"
+                else -> "Last backup ${latest.whenMade()} Â· ${backups!!.size} kept (newest 30)"
             },
             fontSize = 14.sp,
         )
@@ -469,7 +467,7 @@ private fun BackupCard() {
     restoreFrom?.let { uri ->
         AlertDialog(
             onDismissRequest = { restoreFrom = null },
-            title = { Text("Replace all data?") },
+            title = { SoftDialogMotion(); Text("Replace all data?") },
             text = { Text("Every bill, stock entry, expense and setting on this phone is replaced by the backup. A backup of the current data is made first. The app restarts when done.") },
             confirmButton = {
                 Button(

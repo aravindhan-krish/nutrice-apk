@@ -14,7 +14,8 @@ fun rupeesPaise(paise: Long): String {
     return sign + "₹" + whole + if (frac == 0L) "" else "." + frac.toString().padStart(2, '0')
 }
 
-data class DaySales(val day: LocalDate, val cash: Long, val gpay: Long, val bills: Int) {
+/** [marginPaise] is selling price minus buying price over the day's paid bills. */
+data class DaySales(val day: LocalDate, val cash: Long, val gpay: Long, val bills: Int, val marginPaise: Long = 0) {
     val total: Long get() = cash + gpay
 }
 
@@ -24,30 +25,32 @@ data class FixedCost(val kind: FixedCostKind, val monthly: Long, val from: Local
 data class DayReport(
     val day: LocalDate,
     val sales: DaySales?,
-    val sharePaise: Long,
+    val marginPaise: Long,
     val rentPaise: Long,
     val ebPaise: Long,
 ) {
-    val profitPaise: Long get() = sharePaise - rentPaise - ebPaise
+    val profitPaise: Long get() = marginPaise - rentPaise - ebPaise
 }
 
 data class MonthReport(
     val month: YearMonth,
     val days: List<DayReport>,
-    val sharePct: Int,
     val expenses: Long,
 ) {
     val sales: Long get() = days.sumOf { it.sales?.total ?: 0 }
     val cash: Long get() = days.sumOf { it.sales?.cash ?: 0 }
     val gpay: Long get() = days.sumOf { it.sales?.gpay ?: 0 }
     val openDays: Int get() = days.count { it.sales != null }
-    val sharePaise: Long get() = days.sumOf { it.sharePaise }
+    val marginPaise: Long get() = days.sumOf { it.marginPaise }
     val rentPaise: Long get() = days.sumOf { it.rentPaise }
     val ebPaise: Long get() = days.sumOf { it.ebPaise }
     val profitPaise: Long get() = days.sumOf { it.profitPaise }
     /** Profit after rent and EB, minus other expenses (rent and EB are never entered as expenses). */
     val netPaise: Long get() = profitPaise - expenses * 100
 }
+
+/** [months] is oldest first and ends with the current month. */
+data class Dashboard(val today: DayReport, val week: List<DayReport>, val months: List<MonthReport>)
 
 object ReportCalculator {
 
@@ -60,7 +63,7 @@ object ReportCalculator {
      * elapsed day, sales or not, at monthly / days-in-month, so a full month adds up to exactly the rent.
      * Future days get nothing, unlike the old sheet which pre-charged them.
      */
-    fun month(month: YearMonth, today: LocalDate, sales: List<DaySales>, costs: List<FixedCost>, sharePct: Int, expenses: Long): MonthReport {
+    fun month(month: YearMonth, today: LocalDate, sales: List<DaySales>, costs: List<FixedCost>, expenses: Long): MonthReport {
         val byDay = sales.associateBy { it.day }
         val last = minOf(month.atEndOfMonth(), today)
         val len = month.lengthOfMonth()
@@ -71,16 +74,32 @@ object ReportCalculator {
                 DayReport(
                     day = d,
                     sales = s,
-                    sharePaise = (s?.total ?: 0) * sharePct,
+                    marginPaise = s?.marginPaise ?: 0,
                     rentPaise = perDay(monthlyOn(FixedCostKind.RENT, d, costs), d.dayOfMonth, len),
                     ebPaise = perDay(monthlyOn(FixedCostKind.EB, d, costs), d.dayOfMonth, len),
                 )
             }
             .toList()
-        return MonthReport(month, days, sharePct, expenses)
+        return MonthReport(month, days, expenses)
     }
 
-    /** Day n's slice of the month: cumulative share to day n minus to day n-1, so the slices sum exactly. */
+    /**
+     * The owner dashboard: today, this week from Monday up to [today] (may cross into last month),
+     * and the last [monthsBack] months, all built from [month] so every number matches Reports.
+     */
+    fun dashboard(today: LocalDate, sales: List<DaySales>, costs: List<FixedCost>, expensesByMonth: Map<YearMonth, Long>, monthsBack: Int = 6): Dashboard {
+        val thisMonth = YearMonth.from(today)
+        val months = (monthsBack - 1 downTo 0).map { thisMonth.minusMonths(it.toLong()) }
+        val weekStart = today.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
+        val reports = (months + YearMonth.from(weekStart)).distinct().associateWith { m ->
+            month(m, today, sales.filter { YearMonth.from(it.day) == m }, costs, expensesByMonth[m] ?: 0)
+        }
+        val byDay = reports.values.flatMap { it.days }.associateBy { it.day }
+        val week = generateSequence(weekStart) { it.plusDays(1) }.takeWhile { !it.isAfter(today) }.map { byDay.getValue(it) }.toList()
+        return Dashboard(byDay.getValue(today), week, months.map { reports.getValue(it) })
+    }
+
+    /** Day n's slice of the month: cumulative amount to day n minus to day n-1, so the slices sum exactly. */
     private fun perDay(monthlyRupees: Long, dayOfMonth: Int, daysInMonth: Int): Long {
         val paise = monthlyRupees * 100
         return paise * dayOfMonth / daysInMonth - paise * (dayOfMonth - 1) / daysInMonth

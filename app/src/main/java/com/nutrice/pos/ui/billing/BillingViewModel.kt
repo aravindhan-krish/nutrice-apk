@@ -1,5 +1,6 @@
 package com.nutrice.pos.ui.billing
 
+import com.nutrice.pos.domain.costPaiseOf
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nutrice.pos.data.BillRepository
@@ -22,8 +23,8 @@ data class CartState(
     val category: Category = Category.P25,
     val lines: List<CartLine> = emptyList(),
     val method: PayMethod = PayMethod.CASH,
-    /** Cash part typed for a split payment. */
-    val splitCash: String = "",
+    /** GPay part typed for a split payment; the rest is cash. */
+    val splitGpay: String = "",
     /** Cash handed over by the customer, for the change line. Null = exact. */
     val received: Long? = null,
     val saving: Boolean = false,
@@ -33,7 +34,7 @@ data class CartState(
 ) {
     val total: Long get() = lines.sumOf { it.amount }
     val count: Int get() = lines.sumOf { it.qty }
-    val payment: Payment? get() = Payment.of(method, total, splitCash.toLongOrNull())
+    val payment: Payment? get() = Payment.of(method, total, splitGpay.toLongOrNull())
     val canCharge: Boolean get() = lines.isNotEmpty() && payment != null && !saving
     fun qtyOf(itemId: Long): Int = lines.firstOrNull { it.itemId == itemId }?.qty ?: 0
 }
@@ -48,23 +49,24 @@ class BillingViewModel(items: ItemDao, private val bills: BillRepository, privat
 
     fun pickCategory(c: Category) = _cart.update { it.copy(category = c) }
 
-    fun add(item: ItemWithStock) = change(item.item.id, item.item.name, item.item.price, +1)
+    fun add(item: ItemWithStock) = change(item.item.id, item.item.name, item.item.price, +1, costPaiseOf(item.item.category))
 
-    fun change(itemId: Long, name: String, price: Long, delta: Int) = _cart.update { s ->
+    fun change(itemId: Long, name: String, price: Long, delta: Int, costPaise: Long = 0) = _cart.update { s ->
         val existing = s.lines.firstOrNull { it.itemId == itemId }
         val lines = when {
-            existing == null && delta > 0 -> s.lines + CartLine(itemId, name, price, delta)
+            existing == null && delta > 0 -> s.lines + CartLine(itemId, name, price, delta, costPaise)
             existing == null -> s.lines
             else -> s.lines.mapNotNull { if (it.itemId == itemId) it.copy(qty = it.qty + delta).takeIf { l -> l.qty > 0 } else it }
         }
         s.copy(lines = lines, message = null)
     }
 
-    fun clear() = _cart.update { it.copy(lines = emptyList(), splitCash = "", received = null) }
+    fun clear() = _cart.update { it.copy(lines = emptyList(), splitGpay = "", received = null) }
 
-    fun pickMethod(m: PayMethod) = _cart.update { it.copy(method = m) }
+    // received is per cash amount due, so it resets when that amount's meaning changes
+    fun pickMethod(m: PayMethod) = _cart.update { it.copy(method = m, received = null) }
 
-    fun setSplitCash(text: String) = _cart.update { it.copy(splitCash = text.filter(Char::isDigit).take(6)) }
+    fun setSplitGpay(text: String) = _cart.update { it.copy(splitGpay = text.filter(Char::isDigit).take(6), received = null) }
 
     fun setReceived(amount: Long) = _cart.update { it.copy(received = amount) }
 

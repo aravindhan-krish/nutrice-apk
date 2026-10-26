@@ -1,18 +1,28 @@
 package com.nutrice.pos.domain
 
-/** Price groups from the shop's menu boards. Prices are whole rupees. */
-enum class Category(val label: String, val price: Long) {
-    P10("₹10", 10),
-    P25("₹25", 25),
-    P30("₹30", 30),
-    P40("₹40", 40),
-    KULFI("Kulfi", 40),
-    P50("₹50", 50),
+/**
+ * Price groups from the shop's menu boards. Prices are whole rupees; [costPaise] is what the shop pays the
+ * supplier per piece (the owner's buying-price sheet, Oct 2026). Kulfi sells at ₹40, so it uses the ₹40 cost.
+ */
+enum class Category(val label: String, val price: Long, val costPaise: Long) {
+    P10("₹10", 10, 700),
+    P25("₹25", 25, 1500),
+    P30("₹30", 30, 1950),
+    P40("₹40", 40, 2600),
+    KULFI("Kulfi", 40, 2600),
+    P50("₹50", 50, 3000),
 }
+
+/** Buying price for an item's stored category name; 0 for an unknown one. */
+fun costPaiseOf(category: String): Long = Category.entries.firstOrNull { it.name == category }?.costPaise ?: 0
+
+/** The owner's profit sheet: one row per selling rate (Kulfi shares the ₹40 row). */
+val profitByRate: List<Category> = Category.entries.distinctBy { it.price }
 
 /** [color] is the flavour swatch shown on the billing tile, as ARGB. */
 data class MenuItem(val name: String, val category: Category, val color: Long) {
     val price: Long get() = category.price
+    val costPaise: Long get() = category.costPaise
 }
 
 /** The 44 flavours on the Nutrice Panagudi menu boards (Oct 2026). Moves into Room in M1. */
@@ -72,19 +82,3 @@ object MenuSeed {
     fun inCategory(category: Category): List<MenuItem> = items.filter { it.category == category }
 }
 
-/** Picture for the billing tile, keyed by name so items stored in Room find theirs; null for items added later. */
-fun flavourEmoji(name: String): String? = FLAVOUR_EMOJI[name]
-
-private val FLAVOUR_EMOJI = mapOf(
-    "Grape" to "🍇", "Pineapple" to "🍍", "Passion Fruit" to "🍹", "Litchi" to "🍒", "Salt" to "🧂",
-    "Guava" to "🍐", "Green Apple" to "🍏",
-    "Black Currant" to "🫐", "Black Forest" to "🍰", "Red Velvet" to "🎂", "Cotton Candy" to "🍭",
-    "Boost" to "🥤", "Chikku" to "🥔", "Tender Coconut" to "🥥", "Butterscotch" to "🍮", "Milky" to "🥛",
-    "Spanish Delight" to "🍨", "Chocolate" to "🍫", "Mango" to "🥭", "Strawberry" to "🍓",
-    "Jack Fruit" to "🍈", "Blueberry" to "🫐", "Pista" to "🥜", "Dark Fantasy" to "🍪", "Oreo" to "🍪",
-    "Snickers" to "🥜", "Dairy Milk" to "🍫", "Kitkat" to "🍫", "Avocado" to "🥑", "Avil Milk" to "🥛",
-    "Semiya" to "🍜", "Sitafal" to "🍈",
-    "Kunafa Pistachio" to "🥜", "Lotus Biscoff" to "🍪", "Ferrero Rocher" to "🌰", "Dry Fruit" to "🌰",
-    "Badam Kulfi" to "🌰", "Mava Kulfi" to "🍦", "Nutrice Kulfi" to "🍦", "Pista Kulfi" to "🥜",
-    "Snow Dragon" to "🐉", "Chocolate Pop" to "🍫", "Bounty" to "🥥", "Ki Berry" to "🥝",
-)

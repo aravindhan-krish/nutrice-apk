@@ -2,11 +2,10 @@ package com.nutrice.pos.data
 
 import com.nutrice.pos.domain.ExpenseCategory
 import com.nutrice.pos.domain.PayMethod
-import com.nutrice.pos.domain.WasteReason
 import java.time.LocalDateTime
 import java.time.ZoneId
 
-/** Stock-in, wastage and count adjustments. Each is one ledger row; rows are never edited or deleted. */
+/** Stock-in and count adjustments. Each is one ledger row; rows are never edited or deleted. */
 class StockRepository(
     private val db: AppDatabase,
     private val now: () -> LocalDateTime = LocalDateTime::now,
@@ -19,11 +18,6 @@ class StockRepository(
         require(qty > 0) { "Quantity must be more than 0" }
         require(unitCost == null || unitCost >= 0) { "Cost cannot be negative" }
         dao.insert(move(itemId, qty, MoveType.IN, supplier?.trim()?.ifBlank { null }).copy(unitCost = unitCost))
-    }
-
-    suspend fun waste(itemId: Long, qty: Int, reason: WasteReason) {
-        require(qty > 0) { "Quantity must be more than 0" }
-        dao.insert(move(itemId, -qty, MoveType.WASTE, reason.label))
     }
 
     /** Sets stock to the counted number by logging the difference. Returns the difference. */

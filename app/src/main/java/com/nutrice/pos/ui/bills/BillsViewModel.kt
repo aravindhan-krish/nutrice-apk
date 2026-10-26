@@ -60,6 +60,7 @@ class BillsViewModel(private val bills: BillRepository, private val today: () ->
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     fun shiftDay(days: Long) = controls.update { it.copy(day = it.day.plusDays(days), selectedId = null) }
+    fun setDay(day: LocalDate) = controls.update { it.copy(day = day, selectedId = null) }
     fun pickFilter(f: BillFilter) = controls.update { it.copy(filter = f) }
     fun search(q: String) = controls.update { it.copy(query = q) }
     fun select(id: Long?) = controls.update { it.copy(selectedId = id) }

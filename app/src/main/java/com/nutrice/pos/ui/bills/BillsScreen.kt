@@ -1,5 +1,7 @@
 package com.nutrice.pos.ui.bills
 
+import com.nutrice.pos.ui.SoftDialogMotion
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -58,6 +60,7 @@ import com.nutrice.pos.data.BillStatus
 import com.nutrice.pos.data.BillWithItems
 import com.nutrice.pos.domain.PayMethod
 import com.nutrice.pos.domain.rupees
+import com.nutrice.pos.ui.DatePickText
 import com.nutrice.pos.ui.ScreenFrame
 import com.nutrice.pos.ui.rememberOwnerGate
 import com.nutrice.pos.ui.theme.Nutrice
@@ -85,13 +88,14 @@ fun BillsScreen(modifier: Modifier = Modifier) {
     Box(modifier.fillMaxSize()) {
         ScreenFrame("Bills", actions = {
             TextButton(onClick = { vm.shiftDay(-1) }) { Text("‹", color = Color.White, fontSize = 22.sp) }
-            Text(c.day.format(dayFormat), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            DatePickText(c.day, c.day.format(dayFormat), vm::setDay)
             TextButton(onClick = { vm.shiftDay(1) }, enabled = !state.isToday) {
                 Text("›", color = if (state.isToday) Color.White.copy(alpha = 0.4f) else Color.White, fontSize = 22.sp)
             }
         }) {
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                 val wide = maxWidth >= 840.dp
+                BackHandler(enabled = !wide && state.selected != null) { vm.select(null) }
                 Row(Modifier.fillMaxSize().padding(start = 24.dp, end = 24.dp, bottom = 24.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                     if (wide || state.selected == null) BillList(state, vm, Modifier.weight(1f))
                     if (state.selected != null) {
@@ -263,7 +267,7 @@ private fun CancelDialog(billNo: String, onDismiss: () -> Unit, onConfirm: (Stri
     var reason by rememberSaveable { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Cancel $billNo?") },
+        title = { SoftDialogMotion(); Text("Cancel $billNo?") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Stock goes back and the bill stays in the list as cancelled.")

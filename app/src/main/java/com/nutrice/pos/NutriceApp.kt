@@ -1,5 +1,6 @@
 package com.nutrice.pos
 
+import com.nutrice.pos.ui.billing.prewarmImages
 import android.app.Application
 import android.content.Context
 import android.content.Intent
@@ -60,6 +61,7 @@ class NutriceApp : Application() {
             .map { rows -> rows.associate { it.key to it.value } }
             .stateIn(scope, SharingStarted.Eagerly, null)
         scope.launch { db.seedMenuIfEmpty() }
+        scope.launch { prewarmImages(resources) }
     }
 
     /** With no owner PIN set yet, the app is open and everyone acts as owner. */

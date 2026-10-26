@@ -1,5 +1,6 @@
 package com.nutrice.pos.ui
 
+import com.nutrice.pos.ui.billing.cachedImage
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -96,7 +97,7 @@ fun LockScreen(settings: Map<String, String>, onUnlock: (Role) -> Unit) {
     Box(Modifier.fillMaxSize().background(Nutrice.Plum).imePadding(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Image(
-                painterResource(R.drawable.nutrice_logo), contentDescription = "Nutrice", contentScale = ContentScale.Crop,
+                cachedImage(R.drawable.nutrice_logo), contentDescription = "Nutrice", contentScale = ContentScale.Crop,
                 modifier = Modifier.size(120.dp).clip(CircleShape).border(4.dp, Nutrice.Mango, CircleShape),
             )
             Text("Enter your PIN", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
@@ -139,7 +140,7 @@ fun rememberOwnerGate(): OwnerGate {
         }
         AlertDialog(
             onDismissRequest = { pending = null },
-            title = { Text("Owner PIN needed") },
+            title = { SoftDialogMotion(); Text("Owner PIN needed") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     PinField(pin, { pin = it; wrong = false }, wrong, onDone = submit, wrongCount = wrongs)

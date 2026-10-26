@@ -1,5 +1,6 @@
 package com.nutrice.pos.ui.expenses
 
+import com.nutrice.pos.ui.SoftDialogMotion
 import androidx.compose.animation.core.animateFloatAsState
 import com.nutrice.pos.ui.theme.Motion
 import com.nutrice.pos.ui.theme.enter
@@ -54,6 +55,7 @@ import com.nutrice.pos.domain.ExpenseCategory
 import com.nutrice.pos.domain.PayMethod
 import com.nutrice.pos.domain.rupees
 import com.nutrice.pos.ui.ChoicePills
+import com.nutrice.pos.ui.DatePickText
 import com.nutrice.pos.ui.NumberField
 import com.nutrice.pos.ui.ScreenFrame
 import com.nutrice.pos.ui.StatCard
@@ -89,6 +91,7 @@ class ExpensesViewModel(private val repo: ExpenseRepository) : ViewModel() {
     val message = _message.asStateFlow()
 
     fun shiftMonth(by: Long) = _month.update { it.plusMonths(by) }
+    fun setMonth(day: LocalDate) { _month.value = YearMonth.from(day) }
     fun dismissMessage() { _message.value = null }
 
     fun add(amount: Long, category: ExpenseCategory, paidTo: String, method: PayMethod, note: String) = viewModelScope.launch {
@@ -116,7 +119,7 @@ fun ExpensesScreen(modifier: Modifier = Modifier) {
     Box(modifier.fillMaxSize()) {
         ScreenFrame("Expenses", actions = {
             TextButton(onClick = { vm.shiftMonth(-1) }) { Text("‹", color = Color.White, fontSize = 22.sp) }
-            Text(month.format(monthFormat), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            DatePickText(month.atDay(1), month.format(monthFormat), vm::setMonth)
             TextButton(onClick = { vm.shiftMonth(1) }, enabled = month < YearMonth.now()) {
                 Text("›", color = if (month < YearMonth.now()) Color.White else Color.White.copy(alpha = 0.4f), fontSize = 22.sp)
             }
@@ -197,7 +200,7 @@ private fun AddExpenseDialog(onDismiss: () -> Unit, onSave: (Long, ExpenseCatego
     val value = amount.toLongOrNull()
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Add expense") },
+        title = { SoftDialogMotion(); Text("Add expense") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 NumberField(amount, { amount = it }, "Amount ₹", Modifier.fillMaxWidth())

@@ -1,6 +1,12 @@
-package com.nutrice.pos.ui
+﻿package com.nutrice.pos.ui
 
+import com.nutrice.pos.ui.billing.cachedImage
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.annotation.DrawableRes
+import androidx.compose.material3.IconButton
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -37,11 +43,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nutrice.pos.R
@@ -56,7 +64,9 @@ import com.nutrice.pos.ui.billing.BillingScreen
 import com.nutrice.pos.ui.bills.BillsScreen
 import com.nutrice.pos.ui.dayclose.DayCloseScreen
 import com.nutrice.pos.ui.expenses.ExpensesScreen
+import com.nutrice.pos.ui.profile.ProfileScreen
 import com.nutrice.pos.ui.reports.ReportsScreen
+import com.nutrice.pos.ui.settings.MenuScreen
 import com.nutrice.pos.ui.settings.SettingsScreen
 import com.nutrice.pos.ui.stock.StockScreen
 import com.nutrice.pos.ui.theme.LocalReduceMotion
@@ -82,6 +92,8 @@ enum class Dest(val label: String, @param:DrawableRes val icon: Int, val ownerOn
     Expenses("Expenses", R.drawable.ic_nav_expenses),
     DayClose("Day close", R.drawable.ic_nav_dayclose),
     Reports("Reports", R.drawable.ic_nav_reports, ownerOnly = true),
+    Profile("My profile", R.drawable.ic_nav_profile, ownerOnly = true),
+    Menu("Menu", R.drawable.ic_nav_menu, ownerOnly = true),
     Settings("Settings", R.drawable.ic_nav_settings, ownerOnly = true),
 }
 
@@ -108,7 +120,17 @@ fun AppShell() {
     LaunchedEffect(role) { if (dest.ownerOnly && app.effectiveRole(loaded, role) != com.nutrice.pos.domain.Role.OWNER) dest = Dest.Billing }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Nutrice.Cream)) {
-        if (maxWidth >= 600.dp) {
+        val wide = maxWidth >= 600.dp
+        // Back walks up to Home (via the More page for phone screens reached from it); on Home the system exits.
+        val back: (() -> Unit)? = when {
+            !wide && showMore -> ({ showMore = false })
+            dest == Dest.Billing -> null
+            !wide && dest !in phoneTabs -> ({ showMore = true })
+            else -> ({ dest = Dest.Billing })
+        }
+        BackHandler(enabled = back != null) { back?.invoke() }
+        CompositionLocalProvider(LocalShowBack provides (back != null)) {
+        if (wide) {
             Row(Modifier.fillMaxSize()) {
                 SideRail(dest, onLock = if (lockable) ({ app.role.value = null }) else null, onPick = open)
                 AnimatedScreen(dest, Modifier.weight(1f)) { d -> DestinationScreen(d ?: dest, Modifier.fillMaxSize(), onOpenStock = { open(Dest.Stock) }) }
@@ -135,8 +157,12 @@ fun AppShell() {
                 }
             }
         }
+        }
     }
 }
+
+/** True when a back press has somewhere to go, so screen headers show a back arrow. */
+private val LocalShowBack = compositionLocalOf { false }
 
 @Composable
 private fun SideRail(current: Dest, onLock: (() -> Unit)?, onPick: (Dest) -> Unit) {
@@ -147,7 +173,7 @@ private fun SideRail(current: Dest, onLock: (() -> Unit)?, onPick: (Dest) -> Uni
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Image(
-            painterResource(R.drawable.nutrice_logo),
+            cachedImage(R.drawable.nutrice_logo),
             contentDescription = if (onLock != null) "Lock the app" else "Nutrice",
             contentScale = ContentScale.Crop,
             modifier = Modifier.padding(bottom = 14.dp).size(60.dp).clip(CircleShape).border(3.dp, Nutrice.Mango, CircleShape)
@@ -186,14 +212,45 @@ fun ScreenFrame(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(modifier.fillMaxHeight()) {
-        Row(
-            Modifier.fillMaxWidth().background(Nutrice.Purple).statusBarsPadding().height(64.dp).padding(horizontal = 24.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Text(title, color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
-            Spacer(Modifier.weight(1f))
-            actions()
+        val showBack = LocalShowBack.current
+        // goes through the dispatcher so it does exactly what the back gesture does, inner screens included
+        val dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+        val back: @Composable () -> Unit = {
+            IconButton(onClick = { dispatcher?.onBackPressed() }, Modifier.padding(end = 4.dp)) {
+                Icon(painterResource(R.drawable.ic_back), contentDescription = "Back", tint = Color.White)
+            }
+        }
+        // wordmark band cut from the round logo, so the full "Nutrice" reads in a short header
+        val logo: @Composable (Modifier) -> Unit = { m ->
+            Image(cachedImage(R.drawable.nutrice_logo_wide), contentDescription = "Nutrice", contentScale = ContentScale.Fit, modifier = m.aspectRatio(420f / 196f))
+        }
+        BoxWithConstraints(Modifier.fillMaxWidth().background(Nutrice.Purple).statusBarsPadding()) {
+            if (maxWidth >= 720.dp) {
+                // equal side slots keep the logo dead centre whatever the title and actions hold
+                Row(Modifier.fillMaxWidth().height(76.dp).padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                        if (showBack) back()
+                        Text(title, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.2.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    logo(Modifier.padding(horizontal = 16.dp).height(50.dp))
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End, content = actions)
+                }
+            } else {
+                // phones: logo gets its own row so the title and date controls never run into it
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                    Box(Modifier.fillMaxWidth().height(56.dp)) {
+                        if (showBack) Box(Modifier.align(Alignment.CenterStart)) { back() }
+                        logo(Modifier.align(Alignment.Center).height(44.dp))
+                    }
+                    Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            title, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.2.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 8.dp),
+                        )
+                        actions()
+                    }
+                }
+            }
         }
         Image(
             painterResource(R.drawable.drip),
@@ -216,8 +273,9 @@ private fun AnimatedScreen(target: Dest?, modifier: Modifier, content: @Composab
             if (reduce) {
                 EnterTransition.None togetherWith ExitTransition.None
             } else {
-                (fadeIn(tween(Motion.SCREEN, easing = FastOutSlowInEasing)) + slideInVertically(tween(Motion.SCREEN, easing = FastOutSlowInEasing)) { it / 40 }) togetherWith
-                    fadeOut(tween((Motion.SCREEN * 0.7f).toInt(), easing = LinearOutSlowInEasing))
+                // short and exit-first: the old screen stops composing sooner, so a tab tap feels instant
+                (fadeIn(tween(Motion.STANDARD, delayMillis = 40, easing = FastOutSlowInEasing)) + slideInVertically(tween(Motion.STANDARD, easing = FastOutSlowInEasing)) { it / 60 }) togetherWith
+                    fadeOut(tween(Motion.QUICK, easing = LinearOutSlowInEasing))
             }
         },
         label = "screen",
@@ -234,6 +292,8 @@ private fun DestinationScreen(dest: Dest, modifier: Modifier, onOpenStock: () ->
         Dest.Settings -> SettingsScreen(modifier)
         Dest.DayClose -> DayCloseScreen(modifier)
         Dest.Reports -> ReportsScreen(modifier)
+        Dest.Profile -> ProfileScreen(modifier)
+        Dest.Menu -> MenuScreen(modifier)
     }
 }
 
@@ -243,7 +303,7 @@ private fun MoreScreen(modifier: Modifier, onLock: (() -> Unit)?, onPick: (Dest)
         if (onLock != null) TextButton(onClick = onLock) { Text("Lock", color = Color.White, fontSize = 16.sp) }
     }) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            listOf(Dest.Expenses, Dest.Reports, Dest.Settings).forEach { d ->
+            listOf(Dest.Profile, Dest.Menu, Dest.Expenses, Dest.Reports, Dest.Settings).forEach { d ->
                 Button(
                     onClick = { onPick(d) },
                     modifier = Modifier.fillMaxWidth().height(56.dp),

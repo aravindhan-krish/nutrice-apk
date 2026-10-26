@@ -38,12 +38,11 @@ class BillRepository(
             val day = at.toLocalDate().toString()
             db.requireDayOpenForChanges(day)
             val millis = at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-            val fy = BillNumber.fiscalYearStart(at.toLocalDate())
-            val counter = BillNumber.counterName(fy)
+            val counter = BillNumber.counterName(at.toLocalDate())
             dao.ensureCounter(counter)
             dao.bumpCounter(counter)
             val bill = BillEntity(
-                billNo = BillNumber.format(fy, dao.counter(counter)),
+                billNo = BillNumber.format(at, dao.counter(counter)),
                 day = day,
                 createdAt = millis,
                 staff = staff,
@@ -53,7 +52,7 @@ class BillRepository(
                 gpayAmt = payment.gpay,
             )
             val id = dao.insertBill(bill)
-            dao.insertLines(cart.map { BillLineEntity(billId = id, itemId = it.itemId, name = it.name, unitPrice = it.unitPrice, qty = it.qty) })
+            dao.insertLines(cart.map { BillLineEntity(billId = id, itemId = it.itemId, name = it.name, unitPrice = it.unitPrice, qty = it.qty, unitCostPaise = it.costPaise) })
             dao.insertMoves(cart.map { StockMoveEntity(itemId = it.itemId, day = day, qty = -it.qty, type = MoveType.SALE, refId = id, createdAt = millis) })
             bill.copy(id = id)
         }

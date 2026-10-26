@@ -21,7 +21,6 @@ class DayRepository(
     fun observeUnclosedBefore(day: String): Flow<List<BusinessDayEntity>> = dao.observeUnclosedBefore(day)
     fun observeSales(prefix: String) = dao.observeSales(prefix)
     fun observeItemSales(prefix: String) = dao.observeItemSales(prefix)
-    fun observeWastage(prefix: String) = dao.observeWastage(prefix)
     fun observeCashExpenses(day: String) = dao.observeCashExpenses(day)
 
     private fun millis(at: LocalDateTime) = at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()

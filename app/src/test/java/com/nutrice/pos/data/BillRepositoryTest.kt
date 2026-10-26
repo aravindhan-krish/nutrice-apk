@@ -1,5 +1,6 @@
 package com.nutrice.pos.data
 
+import com.nutrice.pos.domain.costPaiseOf
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.nutrice.pos.domain.CartLine
@@ -39,7 +40,7 @@ class BillRepositoryTest {
     @After
     fun tearDown() = db.close()
 
-    private fun line(name: String, qty: Int) = items.getValue(name).let { CartLine(it.id, it.name, it.price, qty) }
+    private fun line(name: String, qty: Int) = items.getValue(name).let { CartLine(it.id, it.name, it.price, qty, costPaiseOf(it.category)) }
 
     private fun stockOf(name: String) = runBlocking { db.billDao().stockOf(items.getValue(name).id) }
 
@@ -49,7 +50,7 @@ class BillRepositoryTest {
     fun saveWritesBillLinesAndStock() = runBlocking {
         val bill = repo.save(sampleCart, Payment(PayMethod.CASH, 80, 0), "Counter")
 
-        assertEquals("NP-2026-000001", bill.billNo)
+        assertEquals("04OCT26-E001", bill.billNo)
         assertEquals(80L, bill.total)
         assertEquals("2026-10-04", bill.day)
         assertEquals(2, db.billDao().lines(bill.id).size)
@@ -58,11 +59,21 @@ class BillRepositoryTest {
     }
 
     @Test
-    fun numbersAreConsecutiveAndRestartInNewFinancialYear() = runBlocking {
-        assertEquals("NP-2026-000001", repo.save(sampleCart, Payment(PayMethod.CASH, 80, 0), "Counter").billNo)
-        assertEquals("NP-2026-000002", repo.save(sampleCart, Payment(PayMethod.GPAY, 0, 80), "Counter").billNo)
-        clock = LocalDateTime.of(2027, 4, 1, 10, 0)
-        assertEquals("NP-2027-000001", repo.save(sampleCart, Payment(PayMethod.CASH, 80, 0), "Counter").billNo)
+    fun profitUsesTheBuyingPriceSavedOnEachLine() = runBlocking {
+        repo.save(sampleCart, Payment(PayMethod.CASH, 80, 0), "Counter")
+        // 2 Mango at ₹25 (₹10 profit each) + 3 Grape at ₹10 (₹3 each) = ₹29
+        assertEquals(2_900L, db.dayDao().salesOn("2026-10-04")?.margin)
+        assertEquals(mapOf("Mango" to 2_000L, "Grape" to 900L), db.dayDao().observeItemSales("2026-10").first().associate { it.name to it.margin })
+    }
+
+    @Test
+    fun numbersAreConsecutiveAcrossShiftsAndRestartEachDay() = runBlocking {
+        clock = LocalDateTime.of(2026, 10, 4, 14, 30)
+        assertEquals("04OCT26-M001", repo.save(sampleCart, Payment(PayMethod.CASH, 80, 0), "Counter").billNo)
+        clock = LocalDateTime.of(2026, 10, 4, 15, 10)
+        assertEquals("04OCT26-E002", repo.save(sampleCart, Payment(PayMethod.GPAY, 0, 80), "Counter").billNo)
+        clock = LocalDateTime.of(2026, 10, 5, 10, 0)
+        assertEquals("05OCT26-M001", repo.save(sampleCart, Payment(PayMethod.CASH, 80, 0), "Counter").billNo)
     }
 
     @Test
@@ -70,7 +81,7 @@ class BillRepositoryTest {
         val failed = runCatching { repo.save(sampleCart, Payment(PayMethod.SPLIT, 60, 10), "Counter") }
         assertTrue(failed.isFailure)
         assertEquals(0, stockOf("Mango"))
-        assertEquals("NP-2026-000001", repo.save(sampleCart, Payment(PayMethod.SPLIT, 60, 20), "Counter").billNo)
+        assertEquals("04OCT26-E001", repo.save(sampleCart, Payment(PayMethod.SPLIT, 60, 20), "Counter").billNo)
     }
 
     @Test

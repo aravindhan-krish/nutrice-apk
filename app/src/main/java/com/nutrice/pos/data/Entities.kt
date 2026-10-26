@@ -70,12 +70,15 @@ data class BillLineEntity(
     val name: String,
     @ColumnInfo(name = "unit_price") val unitPrice: Long,
     val qty: Int,
+    /** Buying price copied at sale time, like the price, so a later cost change never rewrites old profit. */
+    @ColumnInfo(name = "unit_cost_paise", defaultValue = "0") val unitCostPaise: Long = 0,
 )
 
 object MoveType {
     const val IN = "IN"
     const val SALE = "SALE"
     const val CANCEL = "CANCEL"
+    /** No longer recorded; older rows still count toward stock. */
     const val WASTE = "WASTE"
     const val ADJUST = "ADJUST"
 }
@@ -100,7 +103,6 @@ data class StockRow(
     @Embedded val item: ItemEntity,
     val stock: Int,
     @ColumnInfo(name = "sold_today") val soldToday: Int,
-    @ColumnInfo(name = "wasted_today") val wastedToday: Int,
 )
 
 @Entity(tableName = "counter")
@@ -144,7 +146,6 @@ object SettingKey {
     const val STAFF_PIN = "staff_pin"
     const val SHOP_NAME = "shop_name"
     const val UPI_ID = "upi_id"
-    const val SHOP_SHARE_PCT = "shop_share_pct"
 }
 
 /**
@@ -173,6 +174,8 @@ data class DaySalesRow(
     val cash: Long,
     val gpay: Long,
     val bills: Int,
+    /** Selling price minus buying price over the day\'s paid lines, in paise. */
+    val margin: Long,
 )
 
 /** Pieces and rupees per flavour, for the X-report and monthly top flavours. */
@@ -180,4 +183,6 @@ data class ItemSalesRow(
     val name: String,
     val pcs: Int,
     val amount: Long,
+    /** Profit on these pieces, in paise. */
+    val margin: Long,
 )

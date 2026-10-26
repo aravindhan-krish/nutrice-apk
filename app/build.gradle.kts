@@ -20,9 +20,12 @@ android {
 
     buildTypes {
         release {
+            // R8 + the library baseline profiles only apply to a release build; debug Compose is several times slower
             optimization {
-                enable = false
+                enable = true
             }
+            // shortcut: signed with the debug key so it installs over the existing debug APK without losing data; use a private key before any store upload
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
     compileOptions {

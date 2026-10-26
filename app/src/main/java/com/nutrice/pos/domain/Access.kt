@@ -39,12 +39,4 @@ enum class ExpenseCategory(val label: String) {
     OTHER("Other"),
 }
 
-enum class WasteReason(val label: String) {
-    MELTED("Melted"),
-    BROKEN("Broken"),
-    POWER_CUT("Power cut"),
-    EXPIRED("Expired"),
-    OTHER("Other"),
-}
-
 enum class FixedCostKind(val label: String) { RENT("Rent"), EB("EB") }

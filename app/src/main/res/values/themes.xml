@@ -3,4 +3,9 @@
     <style name="Theme.Nutrice" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/nutrice_cream</item>
     </style>
+
+    <style name="NutriceDialogAnimation">
+        <item name="android:windowEnterAnimation">@anim/dialog_in</item>
+        <item name="android:windowExitAnimation">@anim/dialog_out</item>
+    </style>
 </resources>

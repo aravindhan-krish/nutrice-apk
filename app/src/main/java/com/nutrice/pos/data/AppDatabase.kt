@@ -1,5 +1,8 @@
 package com.nutrice.pos.data
 
+import com.nutrice.pos.domain.Category
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.room.migration.AutoMigrationSpec
 import androidx.room.AutoMigration
 import androidx.room.Database
 import androidx.room.RoomDatabase
@@ -12,12 +15,23 @@ import com.nutrice.pos.domain.MenuSeed
     ],
     version = AppDatabase.VERSION,
     exportSchema = true,
-    // v2: expense, fixed_cost, setting tables and stock_move.unit_cost; v3: business_day. Existing data is kept.
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
+    // v2: expense, fixed_cost, setting tables and stock_move.unit_cost; v3: business_day; v4: bill_line.unit_cost_paise. Existing data is kept.
+    autoMigrations = [
+        AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3),
+        AutoMigration(from = 3, to = 4, spec = AppDatabase.BackfillCost::class),
+    ],
 )
 abstract class AppDatabase : RoomDatabase() {
     companion object {
-        const val VERSION = 3
+        const val VERSION = 4
+    }
+
+    /** Bills saved before v4 get the buying price of their item's rate, so past months show real profit too. */
+    class BackfillCost : AutoMigrationSpec {
+        override fun onPostMigrate(db: SupportSQLiteDatabase) {
+            val byCategory = Category.entries.joinToString(" ") { "WHEN '${it.name}' THEN ${it.costPaise}" }
+            db.execSQL("UPDATE bill_line SET unit_cost_paise = CASE (SELECT category FROM item WHERE item.id = bill_line.item_id) $byCategory ELSE 0 END")
+        }
     }
 
     abstract fun itemDao(): ItemDao
