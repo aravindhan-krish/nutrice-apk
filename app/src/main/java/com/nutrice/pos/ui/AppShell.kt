@@ -64,7 +64,6 @@ import com.nutrice.pos.ui.billing.BillingScreen
 import com.nutrice.pos.ui.bills.BillsScreen
 import com.nutrice.pos.ui.dayclose.DayCloseScreen
 import com.nutrice.pos.ui.expenses.ExpensesScreen
-import com.nutrice.pos.ui.profile.ProfileScreen
 import com.nutrice.pos.ui.reports.ReportsScreen
 import com.nutrice.pos.ui.settings.MenuScreen
 import com.nutrice.pos.ui.settings.SettingsScreen
@@ -91,8 +90,7 @@ enum class Dest(val label: String, @param:DrawableRes val icon: Int, val ownerOn
     Stock("Stock", R.drawable.ic_nav_stock),
     Expenses("Expenses", R.drawable.ic_nav_expenses),
     DayClose("Day close", R.drawable.ic_nav_dayclose),
-    Reports("Reports", R.drawable.ic_nav_reports, ownerOnly = true),
-    Profile("My profile", R.drawable.ic_nav_profile, ownerOnly = true),
+    Reports("My Nutrice", R.drawable.ic_nav_profile, ownerOnly = true),
     Menu("Menu", R.drawable.ic_nav_menu, ownerOnly = true),
     Settings("Settings", R.drawable.ic_nav_settings, ownerOnly = true),
 }
@@ -292,7 +290,6 @@ private fun DestinationScreen(dest: Dest, modifier: Modifier, onOpenStock: () ->
         Dest.Settings -> SettingsScreen(modifier)
         Dest.DayClose -> DayCloseScreen(modifier)
         Dest.Reports -> ReportsScreen(modifier)
-        Dest.Profile -> ProfileScreen(modifier)
         Dest.Menu -> MenuScreen(modifier)
     }
 }
@@ -303,7 +300,7 @@ private fun MoreScreen(modifier: Modifier, onLock: (() -> Unit)?, onPick: (Dest)
         if (onLock != null) TextButton(onClick = onLock) { Text("Lock", color = Color.White, fontSize = 16.sp) }
     }) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            listOf(Dest.Profile, Dest.Menu, Dest.Expenses, Dest.Reports, Dest.Settings).forEach { d ->
+            listOf(Dest.Reports, Dest.Menu, Dest.Expenses, Dest.Settings).forEach { d ->
                 Button(
                     onClick = { onPick(d) },
                     modifier = Modifier.fillMaxWidth().height(56.dp),

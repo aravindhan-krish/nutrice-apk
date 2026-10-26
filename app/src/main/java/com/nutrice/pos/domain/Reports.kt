@@ -41,12 +41,16 @@ data class MonthReport(
     val cash: Long get() = days.sumOf { it.sales?.cash ?: 0 }
     val gpay: Long get() = days.sumOf { it.sales?.gpay ?: 0 }
     val openDays: Int get() = days.count { it.sales != null }
+    val avgPerDay: Long get() = if (openDays == 0) 0 else sales / openDays
     val marginPaise: Long get() = days.sumOf { it.marginPaise }
     val rentPaise: Long get() = days.sumOf { it.rentPaise }
     val ebPaise: Long get() = days.sumOf { it.ebPaise }
     val profitPaise: Long get() = days.sumOf { it.profitPaise }
     /** Profit after rent and EB, minus other expenses (rent and EB are never entered as expenses). */
     val netPaise: Long get() = profitPaise - expenses * 100
+
+    /** Average sales per open day against [before], in whole percent; null when [before] sold nothing. Fair for a half-done month. */
+    fun avgChangePercent(before: MonthReport): Long? = before.avgPerDay.takeIf { it > 0 }?.let { (avgPerDay - it) * 100 / it }
 }
 
 /** [months] is oldest first and ends with the current month. */

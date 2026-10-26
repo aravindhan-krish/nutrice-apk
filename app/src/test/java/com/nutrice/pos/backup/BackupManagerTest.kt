@@ -100,6 +100,17 @@ class BackupManagerTest {
     }
 
     @Test
+    fun uploadedPhotosComeBackOnRestore() = runBlocking {
+        val photo = File(photosDir(context).apply { deleteRecursively(); mkdirs() }, "0a1b-2c.jpg").apply { writeText("jpeg") }
+        val file = backups.backupNow()
+        photo.delete()
+
+        backups.restore({ File(dir, file.name).inputStream() }, AppDatabase.VERSION)
+
+        assertEquals("jpeg", photo.readText())
+    }
+
+    @Test
     fun foreignFilesAreRefusedBeforeAnythingChanges() = runBlocking {
         sellMango()
         val slip = ByteArrayOutputStream().also { bytes ->

@@ -7,7 +7,6 @@ import com.nutrice.pos.data.BillRepository
 import com.nutrice.pos.data.ItemDao
 import com.nutrice.pos.data.ItemWithStock
 import com.nutrice.pos.domain.CartLine
-import com.nutrice.pos.domain.Category
 import com.nutrice.pos.domain.PayMethod
 import com.nutrice.pos.domain.Payment
 import com.nutrice.pos.domain.rupees
@@ -20,7 +19,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class CartState(
-    val category: Category = Category.P25,
+    /** Selected menu tab, see [menuGroup]. */
+    val category: String = "Ice Cream · ₹25",
     val lines: List<CartLine> = emptyList(),
     val method: PayMethod = PayMethod.CASH,
     /** GPay part typed for a split payment; the rest is cash. */
@@ -47,7 +47,7 @@ class BillingViewModel(items: ItemDao, private val bills: BillRepository, privat
     private val _cart = MutableStateFlow(CartState())
     val cart: StateFlow<CartState> = _cart.asStateFlow()
 
-    fun pickCategory(c: Category) = _cart.update { it.copy(category = c) }
+    fun pickCategory(c: String) = _cart.update { it.copy(category = c) }
 
     fun add(item: ItemWithStock) = change(item.item.id, item.item.name, item.item.price, +1, costPaiseOf(item.item.category))
 

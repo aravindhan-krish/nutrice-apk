@@ -101,7 +101,6 @@ import com.nutrice.pos.NutriceApp
 import com.nutrice.pos.data.ItemEntity
 import com.nutrice.pos.data.ItemWithStock
 import androidx.compose.ui.unit.Dp
-import com.nutrice.pos.domain.Category
 import com.nutrice.pos.domain.PayMethod
 import androidx.compose.foundation.Image
 import androidx.compose.ui.draw.clip
@@ -182,9 +181,11 @@ fun BillingScreen(modifier: Modifier = Modifier, onOpenStock: () -> Unit = {}) {
                         )
                         InStockToggle(inStockOnly, Modifier.padding(start = 10.dp)) { inStockOnly = it }
                     }
-                    CategoryTabs(cart.category, (if (inStockOnly) menu.filter { it.stock > 0 } else menu).map { it.item }, vm::pickCategory)
+                    val groups = menuGroups(menu.map { it.item })
+                    val group = cart.category.takeIf { it in groups } ?: groups.firstOrNull().orEmpty()
+                    CategoryTabs(group, groups, (if (inStockOnly) menu.filter { it.stock > 0 } else menu).map { it.item }, vm::pickCategory)
                     if (menu.isNotEmpty() && menu.all { it.stock <= 0 }) NoStockBanner(onOpenStock)
-                    Crossfade(cart.category, Modifier.weight(1f), animationSpec = enter(), label = "priceGroup") { category ->
+                    Crossfade(group, Modifier.weight(1f), animationSpec = enter(), label = "priceGroup") { category ->
                         LazyVerticalGrid(
                             columns = GridCells.Adaptive(minSize = 160.dp),
                             contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 24.dp),
@@ -193,7 +194,7 @@ fun BillingScreen(modifier: Modifier = Modifier, onOpenStock: () -> Unit = {}) {
                             modifier = Modifier.fillMaxSize(),
                         ) {
                             // a search spans every category, so the tabs don't hide a match
-                            val shown = if (query.isBlank()) menu.filter { it.item.category == category.name }
+                            val shown = if (query.isBlank()) menu.filter { it.item.menuGroup() == category }
                                 else menu.filter { it.item.name.contains(query.trim(), ignoreCase = true) }
                             // counted stock, not stock minus the bill, so a tile doesn't vanish while its last piece is being sold
                             items(if (inStockOnly) shown.filter { it.stock > 0 } else shown, key = { it.item.id }) { item ->
@@ -280,15 +281,22 @@ private fun InStockToggle(on: Boolean, modifier: Modifier = Modifier, onChange: 
     }
 }
 
-/** Price-group tabs shared by Home and Stock; [items] feed the count pill on each tab. */
+/** Menu tab an item sits in: its category name and price, e.g. "Ice Cream · ₹25". */
+internal fun ItemEntity.menuGroup() = "$type · ₹$price"
+
+/** Every tab for [items], cheapest first, then by name. */
+internal fun menuGroups(items: List<ItemEntity>): List<String> =
+    items.sortedWith(compareBy({ it.price }, { it.type })).map { it.menuGroup() }.distinct()
+
+/** Category tabs shared by Home and Stock; [items] feed the count pill on each tab. */
 @Composable
-internal fun CategoryTabs(current: Category, items: List<ItemEntity>, onPick: (Category) -> Unit, sidePadding: Dp = 24.dp) {
+internal fun CategoryTabs(current: String, groups: List<String>, items: List<ItemEntity>, onPick: (String) -> Unit, sidePadding: Dp = 24.dp) {
     val haptic = LocalHapticFeedback.current
     Row(
         Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = sidePadding, vertical = 4.dp).selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Category.entries.forEach { c ->
+        groups.forEach { c ->
             val selected = c == current
             val press = remember { MutableInteractionSource() }
             Surface(
@@ -301,10 +309,10 @@ internal fun CategoryTabs(current: Category, items: List<ItemEntity>, onPick: (C
                 modifier = Modifier.pressScale(press).height(48.dp).semantics { role = Role.Tab; this.selected = selected },
             ) {
                 Row(Modifier.padding(start = 18.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(c.label, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Text(c, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                     // purple count pill; flips to lilac on the plum selected tab so it never disappears into it
                     val pill by animateColorAsState(if (selected) Nutrice.Lilac else Nutrice.Purple, enter(), label = "countPill")
-                    val count = items.count { it.category == c.name }
+                    val count = items.count { it.menuGroup() == c }
                     Box(
                         Modifier.padding(start = 10.dp).defaultMinSize(minWidth = 30.dp, minHeight = 30.dp).background(pill, RoundedCornerShape(50)).padding(horizontal = 8.dp),
                         contentAlignment = Alignment.Center,
@@ -339,10 +347,10 @@ private fun FlavourTile(item: ItemWithStock, qty: Int, onAdd: () -> Unit, onRemo
         ) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.SpaceBetween) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    val photo = flavourImage(item.item.name)
+                    val photo = itemPhoto(item.item)
                     // always full colour: the red "Out of stock" line is the signal, a dimmed photo just looks blurry
                     if (photo != null) Image(
-                        cachedImage(photo), contentDescription = null, contentScale = ContentScale.Crop,
+                        photo, contentDescription = null, contentScale = ContentScale.Crop,
                         modifier = Modifier.size(60.dp).clip(CircleShape).border(2.dp, Nutrice.Mango, CircleShape),
                     )
                     else Box(Modifier.size(38.dp).background(Color(item.item.color), CircleShape))

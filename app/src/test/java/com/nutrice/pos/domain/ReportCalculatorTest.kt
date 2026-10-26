@@ -25,6 +25,16 @@ class ReportCalculatorTest {
     )
 
     @Test
+    fun avgChangeComparesPerOpenDay() {
+        val sep = YearMonth.of(2026, 9)
+        val before = ReportCalculator.month(sep, d(4), listOf(DaySales(LocalDate.of(2026, 9, 1), 1000, 0, 1), DaySales(LocalDate.of(2026, 9, 2), 3000, 0, 1)), costs, 0)
+        val now = ReportCalculator.month(oct, d(4), listOf(DaySales(d(1), 2500, 0, 1)), costs, 0)
+        assertEquals(2000L, before.avgPerDay)
+        assertEquals(25L, now.avgChangePercent(before))
+        assertNull(before.avgChangePercent(ReportCalculator.month(YearMonth.of(2026, 8), d(4), emptyList(), costs, 0)))
+    }
+
+    @Test
     fun dashboardWeekCrossesIntoLastMonthAndMatchesMonthReports() {
         // Sat 3 Oct 2026: the week started Mon 28 Sep
         val sep30 = DaySales(LocalDate.of(2026, 9, 30), 500, 0, 5, marginPaise = 20_000)

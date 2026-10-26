@@ -15,15 +15,24 @@ import com.nutrice.pos.domain.MenuSeed
     ],
     version = AppDatabase.VERSION,
     exportSchema = true,
-    // v2: expense, fixed_cost, setting tables and stock_move.unit_cost; v3: business_day; v4: bill_line.unit_cost_paise. Existing data is kept.
+    // v2: expense, fixed_cost, setting tables and stock_move.unit_cost; v3: business_day; v4: bill_line.unit_cost_paise;
+    // v5: item.type and item.photo. Existing data is kept.
     autoMigrations = [
         AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3),
         AutoMigration(from = 3, to = 4, spec = AppDatabase.BackfillCost::class),
+        AutoMigration(from = 4, to = 5, spec = AppDatabase.BackfillType::class),
     ],
 )
 abstract class AppDatabase : RoomDatabase() {
     companion object {
-        const val VERSION = 4
+        const val VERSION = 5
+    }
+
+    /** Kulfi rate items become type Kulfi; everything else keeps the Ice Cream default. */
+    class BackfillType : AutoMigrationSpec {
+        override fun onPostMigrate(db: SupportSQLiteDatabase) {
+            db.execSQL("UPDATE item SET type = 'Kulfi' WHERE category = '${Category.KULFI.name}'")
+        }
     }
 
     /** Bills saved before v4 get the buying price of their item's rate, so past months show real profit too. */
@@ -47,7 +56,8 @@ abstract class AppDatabase : RoomDatabase() {
         if (dao.count() > 0) return
         dao.insertAll(
             MenuSeed.items.mapIndexed { i, m ->
-                ItemEntity(name = m.name, category = m.category.name, price = m.price, color = m.color, sort = i)
+                ItemEntity(name = m.name, category = m.category.name, price = m.price, color = m.color, sort = i,
+                    type = if (m.category == Category.KULFI) "Kulfi" else "Ice Cream")
             },
         )
     }

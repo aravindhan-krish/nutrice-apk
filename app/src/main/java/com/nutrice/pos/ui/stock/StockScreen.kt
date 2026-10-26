@@ -1,7 +1,6 @@
 package com.nutrice.pos.ui.stock
 
 import com.nutrice.pos.ui.SoftDialogMotion
-import com.nutrice.pos.ui.billing.cachedImage
 import androidx.compose.animation.core.animateFloatAsState
 import com.nutrice.pos.ui.theme.Motion
 import com.nutrice.pos.ui.theme.enter
@@ -53,9 +52,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nutrice.pos.NutriceApp
 import com.nutrice.pos.data.StockRepository
 import com.nutrice.pos.data.StockRow
-import com.nutrice.pos.domain.Category
 import com.nutrice.pos.ui.billing.CategoryTabs
-import com.nutrice.pos.ui.billing.flavourImage
+import com.nutrice.pos.ui.billing.menuGroup
+import com.nutrice.pos.ui.billing.menuGroups
+import com.nutrice.pos.ui.billing.itemPhoto
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.ui.draw.clip
@@ -103,7 +103,7 @@ fun StockScreen(modifier: Modifier = Modifier) {
     val rows by vm.rows.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
     var selected by rememberSaveable { mutableStateOf<Long?>(null) }
-    var category by rememberSaveable { mutableStateOf(Category.P25) }
+    var picked by rememberSaveable { mutableStateOf("Ice Cream · ₹25") }
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(message) { message?.let { snackbar.showSnackbar(it); vm.dismissMessage() } }
 
@@ -120,10 +120,12 @@ fun StockScreen(modifier: Modifier = Modifier) {
                     StatCard("Low", "$low", Modifier.weight(1f))
                 }
                 Text("Tap a flavour to add stock or correct the count.", fontSize = 13.sp, color = Nutrice.Muted)
-                CategoryTabs(category, rows.map { it.item }, { category = it }, sidePadding = 0.dp)
+                val groups = menuGroups(rows.map { it.item })
+                val category = picked.takeIf { it in groups } ?: groups.firstOrNull().orEmpty()
+                CategoryTabs(category, groups, rows.map { it.item }, { picked = it }, sidePadding = 0.dp)
                 Surface(shape = RoundedCornerShape(20.dp), color = Color.White, border = BorderStroke(1.5.dp, Nutrice.Lilac), modifier = Modifier.weight(1f).fillMaxWidth()) {
                     LazyColumn {
-                        items(rows.filter { it.item.category == category.name }, key = { it.item.id }) { row ->
+                        items(rows.filter { it.item.menuGroup() == category }, key = { it.item.id }) { row ->
                             StockLine(row) { selected = row.item.id }
                             HorizontalDivider(color = Nutrice.Lilac)
                         }
@@ -145,9 +147,9 @@ private fun StockLine(row: StockRow, onClick: () -> Unit) {
     val low = !out && row.stock <= row.item.lowStock
     Surface(onClick = onClick, color = Color.White) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            val photo = flavourImage(row.item.name)
+            val photo = itemPhoto(row.item)
             if (photo != null) Image(
-                cachedImage(photo), contentDescription = null, contentScale = ContentScale.Crop,
+                photo, contentDescription = null, contentScale = ContentScale.Crop,
                 modifier = Modifier.size(44.dp).clip(CircleShape).border(2.dp, Nutrice.Mango, CircleShape),
             )
             else Box(Modifier.size(44.dp).background(Color(row.item.color), CircleShape))

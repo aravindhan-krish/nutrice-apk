@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -49,6 +50,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
@@ -56,10 +58,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nutrice.pos.NutriceApp
+import com.nutrice.pos.data.DaySalesRow
+import com.nutrice.pos.data.ExpenseEntity
 import com.nutrice.pos.data.ItemSalesRow
-import com.nutrice.pos.data.SettingKey
 import com.nutrice.pos.domain.DayReport
 import com.nutrice.pos.domain.DaySales
+import com.nutrice.pos.domain.ExpenseCategory
 import com.nutrice.pos.domain.MonthReport
 import com.nutrice.pos.domain.ReportCalculator
 import com.nutrice.pos.domain.rupees
@@ -70,6 +74,7 @@ import com.nutrice.pos.ui.DatePickText
 import com.nutrice.pos.ui.ScreenFrame
 import com.nutrice.pos.ui.StatCard
 import com.nutrice.pos.ui.dayclose.toCosts
+import com.nutrice.pos.ui.profile.ProfileOverview
 import com.nutrice.pos.ui.theme.Nutrice
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -90,7 +95,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-data class ReportsUi(val report: MonthReport, val top: List<ItemSalesRow>)
+/** [before] is the month ahead of [report], for the per-day comparison. */
+data class ReportsUi(val report: MonthReport, val before: MonthReport, val top: List<ItemSalesRow>, val expenses: List<ExpenseEntity>)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ReportsViewModel(app: NutriceApp) : ViewModel() {
@@ -103,15 +109,14 @@ class ReportsViewModel(app: NutriceApp) : ViewModel() {
         perMonth(app.days::observeSales),
         perMonth(app.expenses::observeMonth),
         app.db.settingsDao().observeFixedCosts(),
-        app.settings,
+        perMonth { app.days.observeSales(YearMonth.parse(it).minusMonths(1).toString()) },
         perMonth(app.days::observeItemSales),
-    ) { sales, expenses, costs, settings, top ->
-        val report = ReportCalculator.month(
-            _month.value, LocalDate.now(),
-            sales.map { DaySales(LocalDate.parse(it.day), it.cash, it.gpay, it.bills, it.margin) },
-            costs.toCosts(), expenses.sumOf { it.amount },
+    ) { sales, expenses, costs, salesBefore, top ->
+        val month = _month.value
+        fun report(m: YearMonth, rows: List<DaySalesRow>, spent: Long) = ReportCalculator.month(
+            m, LocalDate.now(), rows.map { DaySales(LocalDate.parse(it.day), it.cash, it.gpay, it.bills, it.margin) }, costs.toCosts(), spent,
         )
-        ReportsUi(report, top)
+        ReportsUi(report(month, sales, expenses.sumOf { it.amount }), report(month.minusMonths(1), salesBefore, 0), top, expenses)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     fun shiftMonth(by: Long) = _month.update { it.plusMonths(by) }
@@ -119,6 +124,7 @@ class ReportsViewModel(app: NutriceApp) : ViewModel() {
 }
 
 private val monthFormat = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH)
+private val shortMonthFormat = DateTimeFormatter.ofPattern("MMM", Locale.ENGLISH)
 private val rowDayFormat = DateTimeFormatter.ofPattern("EEE d", Locale.ENGLISH)
 private fun DayReport.isWeekend() = day.dayOfWeek == DayOfWeek.SATURDAY || day.dayOfWeek == DayOfWeek.SUNDAY
 
@@ -145,19 +151,23 @@ fun ReportsScreen(modifier: Modifier = Modifier) {
     }
 
     Box(modifier.fillMaxSize()) {
-        ScreenFrame("Reports", actions = {
-            TextButton(onClick = { vm.shiftMonth(-1) }) { Text("‹", color = Color.White, fontSize = 22.sp) }
-            DatePickText(month.atDay(1), month.format(monthFormat), vm::setMonth)
-            TextButton(onClick = { vm.shiftMonth(1) }, enabled = month < YearMonth.now()) {
-                Text("›", color = if (month < YearMonth.now()) Color.White else Color.White.copy(alpha = 0.4f), fontSize = 22.sp)
-            }
-        }) {
+        ScreenFrame("My Nutrice") {
             val u = ui ?: return@ScreenFrame
             val r = u.report
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val wide = maxWidth >= 840.dp
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Kpis(r, wide)
+                    ProfileOverview(wide)
+                    // the picker sits with the month report because only that section follows it
+                    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Month report", Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+                        TextButton(onClick = { vm.shiftMonth(-1) }) { Text("‹", color = Nutrice.Plum, fontSize = 22.sp) }
+                        DatePickText(month.atDay(1), month.format(monthFormat), vm::setMonth, color = Nutrice.Plum)
+                        TextButton(onClick = { vm.shiftMonth(1) }, enabled = month < YearMonth.now()) {
+                            Text("›", color = if (month < YearMonth.now()) Nutrice.Plum else Nutrice.Muted.copy(alpha = 0.4f), fontSize = 22.sp)
+                        }
+                    }
+                    Kpis(r, u.before, wide)
                     Button(
                         onClick = { export.launch("nutrice-$month.xlsx") },
                         modifier = Modifier.fillMaxWidth().height(52.dp),
@@ -167,11 +177,11 @@ fun ReportsScreen(modifier: Modifier = Modifier) {
                     DailyChart(r)
                     if (wide) {
                         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                            DayTable(r, Modifier.weight(1.6f))
+                            DayTable(r, Modifier.weight(1.6f), wide = true)
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) { Lists(u) }
                         }
                     } else {
-                        DayTable(r, Modifier.fillMaxWidth())
+                        DayTable(r, Modifier.fillMaxWidth(), wide = false)
                         Lists(u)
                     }
                 }
@@ -184,15 +194,16 @@ fun ReportsScreen(modifier: Modifier = Modifier) {
 private const val XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 @Composable
-private fun Kpis(r: MonthReport, wide: Boolean) {
-    val avg = if (r.openDays == 0) 0 else r.sales / r.openDays
+private fun Kpis(r: MonthReport, before: MonthReport, wide: Boolean) {
+    val last = before.month.format(shortMonthFormat)
+    val vs = r.avgChangePercent(before)?.let { "${if (it >= 0) "▲" else "▼"} ${kotlin.math.abs(it)}% vs $last" } ?: "nothing sold in $last"
     val cards: List<@Composable (Modifier) -> Unit> = listOf(
         { m -> StatCard("Sales", rupees(r.sales), m, dark = true, note = "${r.openDays} ${if (r.openDays == 1) "day" else "days"} with sales") },
-        { m -> StatCard("Average per day", rupees(avg), m) },
+        { m -> StatCard("Average per day", rupees(r.avgPerDay), m, note = vs) },
         { m -> StatCard("Margin", rupeesPaise(r.marginPaise), m, note = "selling − buying price") },
         { m -> StatCard("Rent + EB so far", rupeesPaise(r.rentPaise + r.ebPaise), m) },
         { m -> StatCard("Expenses", rupees(r.expenses), m) },
-        { m -> StatCard("Net profit", rupeesPaise(r.netPaise), m, note = "margin − rent − EB − expenses") },
+        { m -> StatCard("Net profit", rupeesPaise(r.netPaise), m, note = "after rent, EB, expenses") },
     )
     if (wide) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { cards.forEach { it(Modifier.weight(1f)) } }
@@ -215,7 +226,7 @@ private fun DailyChart(r: MonthReport) {
     val wkend = withSales.filter { it.isWeekend() }
     val wkday = withSales.filterNot { it.isWeekend() }
     val avg = { xs: List<DayReport> -> if (xs.isEmpty()) 0L else xs.sumOf { it.sales!!.total } / xs.size }
-    Card {
+    Card(Modifier.fillMaxWidth()) {
         Text(
             if (wkend.isNotEmpty() && wkday.isNotEmpty() && avg(wkday) > 0) "Weekends sell %.1f× a weekday".format(avg(wkend).toDouble() / avg(wkday)) else "Daily sales",
             fontSize = 19.sp, fontWeight = FontWeight.ExtraBold,
@@ -263,23 +274,24 @@ private fun Legend(color: Color, label: String) {
 }
 
 @Composable
-private fun DayTable(r: MonthReport, modifier: Modifier) {
+private fun DayTable(r: MonthReport, modifier: Modifier, wide: Boolean) {
     val cols = listOf("Day" to 64.dp, "Cash" to 72.dp, "GPay" to 72.dp, "Total" to 80.dp, "Margin" to 88.dp, "Rent+EB" to 88.dp, "Profit" to 96.dp)
+    // a phone fits Day, Total and Profit without sideways scrolling; the Excel export has every column
+    val shown = if (wide) cols.indices.toList() else listOf(0, 3, 6)
+    val days = r.days.filter { it.sales != null }.asReversed()
     Card(modifier) {
         Text("Day by day", fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
-        Column(Modifier.horizontalScroll(rememberScrollState())) {
-            Row { cols.forEachIndexed { i, (h, w) -> Text(h, Modifier.width(w), fontSize = 12.sp, color = Nutrice.Muted, textAlign = if (i == 0) TextAlign.Start else TextAlign.End) } }
+        Column(if (wide) Modifier.horizontalScroll(rememberScrollState()) else Modifier) {
+            Row { shown.forEach { i -> Text(cols[i].first, cellWidth(i, cols, wide), fontSize = 12.sp, color = Nutrice.Muted, textAlign = if (i == 0) TextAlign.Start else TextAlign.End) } }
             HorizontalDivider(color = Nutrice.Lilac)
-            r.days.asReversed().forEach { d ->
-                val s = d.sales
-                val cells = listOf(
-                    d.day.format(rowDayFormat), s?.let { rupees(it.cash) } ?: "—", s?.let { rupees(it.gpay) } ?: "—", s?.let { rupees(it.total) } ?: "—",
-                    rupeesPaise(d.marginPaise), rupeesPaise(d.rentPaise + d.ebPaise), rupeesPaise(d.profitPaise),
-                )
+            if (days.isEmpty()) Text("No sales this month yet", Modifier.padding(vertical = 6.dp), color = Nutrice.Muted)
+            days.forEach { d ->
+                val s = d.sales!!
+                val cells = listOf(d.day.format(rowDayFormat), rupees(s.cash), rupees(s.gpay), rupees(s.total), rupeesPaise(d.marginPaise), rupeesPaise(d.rentPaise + d.ebPaise), rupeesPaise(d.profitPaise))
                 Row(Modifier.padding(vertical = 6.dp)) {
-                    cells.forEachIndexed { i, c ->
+                    shown.forEach { i ->
                         Text(
-                            c, Modifier.width(cols[i].second), fontSize = 13.sp,
+                            cells[i], cellWidth(i, cols, wide), fontSize = 13.sp,
                             fontWeight = if (i == 0 || i == 6) FontWeight.SemiBold else FontWeight.Normal,
                             color = if (i == 6 && d.profitPaise < 0) Nutrice.Danger else Nutrice.Ink,
                             textAlign = if (i == 0) TextAlign.Start else TextAlign.End,
@@ -289,12 +301,20 @@ private fun DayTable(r: MonthReport, modifier: Modifier) {
             }
             HorizontalDivider(color = Nutrice.Lilac)
             Row(Modifier.padding(vertical = 6.dp)) {
-                listOf("Total", rupees(r.cash), rupees(r.gpay), rupees(r.sales), rupeesPaise(r.marginPaise), rupeesPaise(r.rentPaise + r.ebPaise), rupeesPaise(r.profitPaise))
-                    .forEachIndexed { i, c -> Text(c, Modifier.width(cols[i].second), fontSize = 13.sp, fontWeight = FontWeight.Bold, textAlign = if (i == 0) TextAlign.Start else TextAlign.End) }
+                val cells = listOf("Total", rupees(r.cash), rupees(r.gpay), rupees(r.sales), rupeesPaise(r.marginPaise), rupeesPaise(r.rentPaise + r.ebPaise), rupeesPaise(r.profitPaise))
+                shown.forEach { i ->
+                    Text(
+                        cells[i], cellWidth(i, cols, wide), fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        color = if (i == 6 && r.profitPaise < 0) Nutrice.Danger else Nutrice.Ink, textAlign = if (i == 0) TextAlign.Start else TextAlign.End,
+                    )
+                }
             }
         }
+        Text("Only days with sales are listed. The total still counts rent and EB for every day.", fontSize = 12.sp, color = Nutrice.Muted)
     }
 }
+
+private fun RowScope.cellWidth(i: Int, cols: List<Pair<String, Dp>>, wide: Boolean) = if (wide) Modifier.width(cols[i].second) else Modifier.weight(1f)
 
 @Composable
 private fun Lists(u: ReportsUi) {
@@ -302,6 +322,16 @@ private fun Lists(u: ReportsUi) {
         Text("Top flavours", fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
         if (u.top.isEmpty()) Text("No sales yet", color = Nutrice.Muted)
         u.top.take(10).forEach { RowLine("${it.name} × ${it.pcs}", "${rupees(it.amount)} · ${rupeesPaise(it.margin)} profit") }
+    }
+    if (u.expenses.isNotEmpty()) {
+        Card {
+            Text("Where expenses went", fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
+            u.expenses.groupBy { it.category }.mapValues { (_, xs) -> xs.sumOf { it.amount } }.entries.sortedByDescending { it.value }.forEach { (c, amount) ->
+                RowLine(ExpenseCategory.entries.firstOrNull { it.name == c }?.label ?: c, rupees(amount))
+            }
+            HorizontalDivider(color = Nutrice.Lilac)
+            RowLine("Total", rupees(u.expenses.sumOf { it.amount }), bold = true)
+        }
     }
     ProfitTable()
 }

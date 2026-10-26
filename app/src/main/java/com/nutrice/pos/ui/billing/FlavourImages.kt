@@ -1,13 +1,20 @@
 package com.nutrice.pos.ui.billing
 
+import android.content.Context
 import android.content.res.Resources
+import android.graphics.BitmapFactory
 import androidx.annotation.DrawableRes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.imageResource
 import com.nutrice.pos.R
+import com.nutrice.pos.backup.photosDir
+import com.nutrice.pos.data.ItemEntity
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
 /** Photo for the billing tile, keyed by name so items stored in Room find theirs; null for items added later. Credits: IMAGE_CREDITS.md. */
@@ -22,6 +29,20 @@ private fun bitmap(res: Resources, @DrawableRes id: Int) = bitmaps.getOrPut(id) 
 fun cachedImage(@DrawableRes id: Int): ImageBitmap {
     val res = LocalResources.current
     return remember(id) { bitmap(res, id) }
+}
+
+private val uploads = ConcurrentHashMap<String, ImageBitmap>()
+
+/** An owner-uploaded photo by file name, decoded once; null if the file is missing. */
+internal fun uploadedPhoto(context: Context, name: String): ImageBitmap? =
+    uploads[name] ?: BitmapFactory.decodeFile(File(photosDir(context), name).path)?.asImageBitmap()?.also { uploads[name] = it }
+
+/** The owner's uploaded photo, else the bundled one; null when the item has neither and its colour stands in. */
+@Composable
+fun itemPhoto(item: ItemEntity): ImageBitmap? {
+    val context = LocalContext.current
+    item.photo?.let { name -> remember(name) { uploadedPhoto(context, name) }?.let { return it } }
+    return flavourImage(item.name)?.let { cachedImage(it) }
 }
 
 /** Decodes every photo off the main thread at launch, so the first Home grid already has them. */

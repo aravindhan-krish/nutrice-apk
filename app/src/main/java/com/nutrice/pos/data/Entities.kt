@@ -18,6 +18,10 @@ data class ItemEntity(
     @ColumnInfo(name = "low_stock") val lowStock: Int = 5,
     val sort: Int,
     val hidden: Boolean = false,
+    /** Kind of item, e.g. Ice Cream or Kulfi. Price and buying cost still come from [category]. */
+    @ColumnInfo(defaultValue = "Ice Cream") val type: String = "Ice Cream",
+    /** File name of the owner's uploaded photo in [com.nutrice.pos.backup.photosDir]; null shows the bundled photo or [color]. */
+    val photo: String? = null,
 )
 
 data class ItemWithStock(

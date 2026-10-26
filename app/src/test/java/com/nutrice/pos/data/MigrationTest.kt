@@ -25,6 +25,7 @@ class MigrationTest {
     fun v1BillsAndStockSurviveUpgradeToLatest() {
         helper.createDatabase(dbPath, 1).use { db ->
             db.execSQL("INSERT INTO item(id, name, category, price, color, low_stock, sort, hidden) VALUES (1, 'Mango', 'P25', 25, 0, 5, 0, 0)")
+            db.execSQL("INSERT INTO item(id, name, category, price, color, low_stock, sort, hidden) VALUES (2, 'Mava Kulfi', 'KULFI', 40, 0, 5, 1, 0)")
             db.execSQL(
                 "INSERT INTO bill(id, bill_no, day, created_at, staff, total, discount, method, cash_amt, gpay_amt, status) " +
                     "VALUES (1, 'NP-2026-000001', '2026-10-04', 0, 'Counter', 50, 0, 'CASH', 50, 0, 'PAID')",
@@ -47,6 +48,7 @@ class MigrationTest {
             db.query("SELECT COUNT(*) FROM expense").use { c -> c.moveToFirst(); assertEquals(0, c.getInt(0)) }
             // old bills pick up their rate's buying price: a ₹25 Mango cost ₹15
             db.query("SELECT unit_cost_paise FROM bill_line").use { c -> c.moveToFirst(); assertEquals(1500, c.getInt(0)) }
+            db.query("SELECT group_concat(type) FROM (SELECT type FROM item ORDER BY id)").use { c -> c.moveToFirst(); assertEquals("Ice Cream,Kulfi", c.getString(0)) }
             db.query("SELECT COUNT(*) FROM business_day").use { c -> c.moveToFirst(); assertEquals(0, c.getInt(0)) }
         }
     }

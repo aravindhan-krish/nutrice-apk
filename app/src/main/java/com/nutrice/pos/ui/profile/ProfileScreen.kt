@@ -4,23 +4,18 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -38,9 +33,9 @@ import com.nutrice.pos.NutriceApp
 import com.nutrice.pos.domain.Dashboard
 import com.nutrice.pos.domain.DaySales
 import com.nutrice.pos.domain.ReportCalculator
+import com.nutrice.pos.domain.costPaiseOf
 import com.nutrice.pos.domain.rupees
 import com.nutrice.pos.domain.rupeesPaise
-import com.nutrice.pos.ui.ScreenFrame
 import com.nutrice.pos.ui.StatCard
 import com.nutrice.pos.ui.dayclose.toCosts
 import com.nutrice.pos.ui.theme.Nutrice
@@ -51,6 +46,7 @@ import java.util.Locale
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 
 class ProfileViewModel(app: NutriceApp) : ViewModel() {
@@ -67,40 +63,36 @@ class ProfileViewModel(app: NutriceApp) : ViewModel() {
             expenses.groupBy { YearMonth.from(LocalDate.parse(it.day)) }.mapValues { (_, xs) -> xs.sumOf { it.amount } },
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** Pieces in the freezer and what they cost at buying price, in paise. */
+    val stock: StateFlow<Pair<Int, Long>> = app.stock.observeRows().map { rows ->
+        val left = rows.filter { it.stock > 0 }
+        left.sumOf { it.stock } to left.sumOf { it.stock * costPaiseOf(it.item.category) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0 to 0L)
 }
 
 private val weekDayFormat = DateTimeFormatter.ofPattern("EEE d", Locale.ENGLISH)
 private val monthFormat = DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH)
 
-/** Owner dashboard: today's profit, this week day by day, and month by month. */
+/** Owner dashboard: today's profit, this week day by day, and month by month. Shown at the top of My Nutrice. */
 @Composable
-fun ProfileScreen(modifier: Modifier = Modifier) {
+fun ProfileOverview(wide: Boolean) {
     val app = LocalContext.current.applicationContext as NutriceApp
     val vm: ProfileViewModel = viewModel { ProfileViewModel(app) }
-    val ui by vm.ui.collectAsStateWithLifecycle()
-
-    ScreenFrame("My profile", modifier) {
-        val d = ui ?: return@ScreenFrame
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            val wide = maxWidth >= 840.dp
-            Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                Today(d)
-                if (wide) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Week(d, Modifier.weight(1f))
-                        Months(d, Modifier.weight(1f))
-                    }
-                } else {
-                    Week(d, Modifier.fillMaxWidth())
-                    Months(d, Modifier.fillMaxWidth())
-                }
-                Text("Profit is selling minus buying price, less each day's share of rent and EB. Monthly profit also takes off that month's expenses.", fontSize = 12.sp, color = Nutrice.Muted)
-            }
+    val d = vm.ui.collectAsStateWithLifecycle().value ?: return
+    val (pcs, stockPaise) = vm.stock.collectAsStateWithLifecycle().value
+    Today(d)
+    StatCard("Stock in the freezer", rupeesPaise(stockPaise), Modifier.fillMaxWidth(), note = "$pcs ${if (pcs == 1) "piece" else "pieces"} at buying price")
+    if (wide) {
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Week(d, Modifier.weight(1f))
+            Months(d, Modifier.weight(1f))
         }
+    } else {
+        Week(d, Modifier.fillMaxWidth())
+        Months(d, Modifier.fillMaxWidth())
     }
+    Text("Profit is selling minus buying price, less each day's share of rent and EB. Monthly profit also takes off that month's expenses.", fontSize = 12.sp, color = Nutrice.Muted)
 }
 
 @Composable
@@ -130,11 +122,13 @@ private fun Week(d: Dashboard, modifier: Modifier) {
 
 @Composable
 private fun Months(d: Dashboard, modifier: Modifier) {
-    val max = (d.months.maxOfOrNull { it.sales } ?: 0).coerceAtLeast(1)
+    // months before the shop's first sale are all zeros; the current month always shows
+    val months = d.months.dropWhile { it.sales == 0L && it != d.months.last() }
+    val max = (months.maxOfOrNull { it.sales } ?: 0).coerceAtLeast(1)
     Card(modifier) {
         Text("Monthly", fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
         Header("Month")
-        d.months.asReversed().forEach { m ->
+        months.asReversed().forEach { m ->
             BarRow(m.month.format(monthFormat), m.sales.toFloat() / max, rupees(m.sales), m.netPaise, highlight = m == d.months.last())
         }
         Text("This month runs up to today.", fontSize = 12.sp, color = Nutrice.Muted)

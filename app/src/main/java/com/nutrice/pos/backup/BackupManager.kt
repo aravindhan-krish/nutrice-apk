@@ -25,6 +25,11 @@ import kotlinx.coroutines.withContext
 const val DB_NAME = "nutrice.db"
 private const val WAL_NAME = "$DB_NAME-wal"
 private const val KEEP = 30
+private const val PHOTOS = "photos"
+private val PHOTO_ENTRY = Regex("$PHOTOS/[0-9a-f-]+\\.jpg")
+
+/** Owner-uploaded flavour photos, one JPEG per item, saved inside backups next to the database. */
+fun photosDir(context: Context): File = File(context.filesDir, PHOTOS)
 
 data class BackupFile(val name: String, val uri: Uri, val sizeBytes: Long)
 
@@ -134,6 +139,7 @@ class BackupManager(
             ZipOutputStream(tmp.outputStream()).use { zip ->
                 zip.add(DB_NAME, dbFile)
                 File(dbFile.path + "-wal").takeIf { it.exists() }?.let { zip.add(WAL_NAME, it) }
+                photosDir(context).listFiles().orEmpty().forEach { zip.add("$PHOTOS/${it.name}", it) }
             }
         }
         try {
@@ -175,6 +181,7 @@ class BackupManager(
             listOf(dbFile, File(dbFile.path + "-wal"), File(dbFile.path + "-shm")).forEach { it.delete() }
             File(staged, DB_NAME).copyTo(dbFile, overwrite = true)
             File(staged, WAL_NAME).takeIf { it.exists() }?.copyTo(File(dbFile.path + "-wal"), overwrite = true)
+            File(staged, PHOTOS).takeIf { it.exists() }?.copyRecursively(photosDir(context), overwrite = true)
             staged.deleteRecursively()
         }
     }
@@ -185,13 +192,13 @@ class BackupManager(
         closeEntry()
     }
 
-    /** Only the two known file names are accepted, so a crafted zip cannot write anywhere else. */
+    /** Only the two known file names and plain photo names are accepted, so a crafted zip cannot write anywhere else. */
     private fun unzip(open: () -> InputStream, dir: File): File {
         dir.deleteRecursively()
-        dir.mkdirs()
+        File(dir, PHOTOS).mkdirs()
         ZipInputStream(open()).use { zip ->
             generateSequence { zip.nextEntry }.forEach { e ->
-                require(e.name == DB_NAME || e.name == WAL_NAME) { "This is not a Nutrice backup" }
+                require(e.name == DB_NAME || e.name == WAL_NAME || PHOTO_ENTRY.matches(e.name)) { "This is not a Nutrice backup" }
                 File(dir, e.name).outputStream().use { zip.copyTo(it) }
             }
         }

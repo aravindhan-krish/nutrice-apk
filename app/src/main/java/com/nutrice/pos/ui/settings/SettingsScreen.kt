@@ -1,9 +1,26 @@
 ﻿package com.nutrice.pos.ui.settings
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.compose.ui.graphics.ImageBitmap
+import com.nutrice.pos.backup.photosDir
+import com.nutrice.pos.ui.billing.itemPhoto
+import com.nutrice.pos.ui.billing.uploadedPhoto
 import com.nutrice.pos.ui.SoftDialogMotion
+import android.content.ContentResolver
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
+import java.io.File
+import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -127,15 +144,44 @@ class SettingsViewModel(private val app: NutriceApp) : ViewModel() {
         db.itemDao().setHidden(item.id, hidden)
     }
 
-    fun addItem(name: String, category: Category, price: Long, color: Long) = act("$name added") {
+    fun addItem(name: String, type: String, category: Category, price: Long, photo: String?) = act("$name added") {
         require(name.isNotBlank()) { "Name is required" }
+        require(type.isNotBlank()) { "Type is required" }
         require(price > 0) { "Price must be more than 0" }
         val dao = db.itemDao()
-        dao.insert(ItemEntity(name = name.trim(), category = category.name, price = price, color = color, sort = dao.maxSort() + 1))
+        // color is only the fallback circle when the photo file is missing
+        dao.insert(ItemEntity(name = name.trim(), type = type.trim(), category = category.name, price = price, color = 0xFFF6A821, sort = dao.maxSort() + 1, photo = photo))
+    }
+
+    /** Shrinks the picked photo to a small JPEG in app storage and returns its file name; null if it could not be read. */
+    suspend fun savePhoto(uri: Uri): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val name = "${UUID.randomUUID()}.jpg"
+            val file = File(photosDir(app).apply { mkdirs() }, name)
+            file.outputStream().use { decodeScaled(app.contentResolver, uri).compress(Bitmap.CompressFormat.JPEG, 85, it) }
+            name
+        }.onFailure { _message.value = "Photo not added: ${it.message}" }.getOrNull()
     }
 }
 
-private val swatches = listOf(0xFF6B3FA0, 0xFFF6A821, 0xFFE5407F, 0xFF8CCB4E, 0xFF5B3423, 0xFF4A5BB5, 0xFFF4C7CF, 0xFFE8EEF2)
+private const val PHOTO_PX = 512
+
+private fun decodeScaled(cr: ContentResolver, uri: Uri): Bitmap {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        return ImageDecoder.decodeBitmap(ImageDecoder.createSource(cr, uri)) { d, info, _ ->
+            val scale = maxOf(1, maxOf(info.size.width, info.size.height) / PHOTO_PX)
+            d.setTargetSize(info.size.width / scale, info.size.height / scale)
+            d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        }
+    }
+    // shortcut: Android 8 ignores the camera's EXIF rotation, so a photo may show sideways; add androidx.exifinterface if those tablets matter
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    cr.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, bounds) }
+    val options = BitmapFactory.Options().apply { inSampleSize = maxOf(1, maxOf(bounds.outWidth, bounds.outHeight) / PHOTO_PX) }
+    return cr.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, options) } ?: error("not an image")
+}
+
+private val typeSuggestions = listOf("Ice Cream", "Kulfi")
 
 @Composable
 fun SettingsScreen(modifier: Modifier = Modifier) {
@@ -177,7 +223,7 @@ fun MenuScreen(modifier: Modifier = Modifier) {
         ScreenFrame("Menu") {
             Box(Modifier.weight(1f).fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 24.dp), contentAlignment = Alignment.TopCenter) {
                 Card(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
-                    MenuHeader(category, { category = it }, vm)
+                    MenuHeader(category, { category = it }, (typeSuggestions + items.map { it.type }).distinct(), vm)
                     LazyColumn(Modifier.weight(1f)) { menuRows(shown, vm) }
                 }
             }
@@ -197,7 +243,7 @@ private fun Card(modifier: Modifier = Modifier, content: @Composable ColumnScope
 private fun Title(text: String) = Text(text, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = Nutrice.Ink)
 
 @Composable
-private fun MenuHeader(category: Category, onPick: (Category) -> Unit, vm: SettingsViewModel) {
+private fun MenuHeader(category: Category, onPick: (Category) -> Unit, types: List<String>, vm: SettingsViewModel) {
     var adding by rememberSaveable { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -210,7 +256,7 @@ private fun MenuHeader(category: Category, onPick: (Category) -> Unit, vm: Setti
         ChoicePills(Category.entries, category, { it.label }, onPick)
         Text("Price changes apply to new bills only. Old bills keep their price.", fontSize = 12.sp, color = Nutrice.Muted)
     }
-    if (adding) AddItemDialog(category, onDismiss = { adding = false }) { n, c, p, col -> vm.addItem(n, c, p, col); adding = false }
+    if (adding) AddItemDialog(category, types, vm::savePhoto, onDismiss = { adding = false }) { n, t, c, p, photo -> vm.addItem(n, t, c, p, photo); adding = false }
 }
 
 private fun LazyListScope.menuRows(items: List<ItemEntity>, vm: SettingsViewModel) {
@@ -222,8 +268,17 @@ private fun MenuRow(item: ItemEntity, vm: SettingsViewModel) {
     var editing by remember { mutableStateOf(false) }
     Column {
         Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.size(28.dp).background(Color(item.color), CircleShape))
-            Text(item.name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (item.hidden) Nutrice.Muted else Nutrice.Ink, modifier = Modifier.weight(1f))
+            val photo = itemPhoto(item)
+            if (photo != null) Image(
+                photo, contentDescription = null, contentScale = ContentScale.Crop,
+                modifier = Modifier.size(44.dp).clip(CircleShape).border(2.dp, Nutrice.Mango, CircleShape),
+            )
+            // a missing photo file falls back to the colour circle, same as the billing tile
+            else Box(Modifier.size(44.dp).background(Color(item.color), CircleShape))
+            Column(Modifier.weight(1f)) {
+                Text(item.name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (item.hidden) Nutrice.Muted else Nutrice.Ink)
+                Text(item.type, fontSize = 12.sp, color = Nutrice.Muted)
+            }
             OutlinedButton(onClick = { editing = true }, shape = RoundedCornerShape(12.dp)) { Text(rupees(item.price), fontWeight = FontWeight.Bold, color = Nutrice.Purple) }
             Switch(
                 checked = !item.hidden,
@@ -238,7 +293,7 @@ private fun MenuRow(item: ItemEntity, vm: SettingsViewModel) {
         AlertDialog(
             onDismissRequest = { editing = false },
             title = { SoftDialogMotion(); Text("Price of ${item.name}") },
-            text = { NumberField(price, { price = it }, "Price â‚¹", maxDigits = 4) },
+            text = { NumberField(price, { price = it }, "Price ₹", maxDigits = 4) },
             confirmButton = {
                 Button(enabled = (price.toLongOrNull() ?: 0) > 0, onClick = { vm.setPrice(item, price.toLong()); editing = false }) { Text("Save") }
             },
@@ -248,34 +303,53 @@ private fun MenuRow(item: ItemEntity, vm: SettingsViewModel) {
 }
 
 @Composable
-private fun AddItemDialog(start: Category, onDismiss: () -> Unit, onSave: (String, Category, Long, Long) -> Unit) {
+private fun AddItemDialog(
+    start: Category,
+    types: List<String>,
+    savePhoto: suspend (Uri) -> String?,
+    onDismiss: () -> Unit,
+    onSave: (String, String, Category, Long, String?) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var name by rememberSaveable { mutableStateOf("") }
+    var type by rememberSaveable { mutableStateOf(if (start == Category.KULFI) "Kulfi" else "Ice Cream") }
     var category by rememberSaveable { mutableStateOf(start) }
     var price by rememberSaveable { mutableStateOf(start.price.toString()) }
-    var color by rememberSaveable { mutableStateOf(swatches.first()) }
+    var photo by rememberSaveable { mutableStateOf<String?>(null) }
+    val preview: ImageBitmap? = photo?.let { remember(it) { uploadedPhoto(context, it) } }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) scope.launch { savePhoto(uri)?.let { photo = it } }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { SoftDialogMotion(); Text("Add flavour") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                ChoicePills(Category.entries, category, { it.label }, { category = it; price = it.price.toString() })
-                NumberField(price, { price = it }, "Price â‚¹", maxDigits = 4)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    swatches.forEach { c ->
-                        Surface(
-                            onClick = { color = c },
-                            shape = CircleShape,
-                            color = Color(c),
-                            border = BorderStroke(if (c == color) 3.dp else 1.dp, if (c == color) Nutrice.Plum else Nutrice.Line),
-                            modifier = Modifier.size(36.dp),
-                        ) {}
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (preview != null) Image(
+                        preview, contentDescription = "Flavour photo", contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(64.dp).clip(CircleShape).border(2.dp, Nutrice.Mango, CircleShape),
+                    )
+                    else Box(Modifier.size(64.dp).background(Nutrice.Lilac, CircleShape))
+                    OutlinedButton(onClick = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
+                        Text(if (preview == null) "Upload photo" else "Change photo")
                     }
                 }
+                OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Text("Category", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Nutrice.Muted)
+                ChoicePills(types, type, { it }, { type = it })
+                OutlinedTextField(type, { type = it }, label = { Text("Or type a new category") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Text("Price group", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Nutrice.Muted)
+                ChoicePills(Category.entries, category, { it.label }, { category = it; price = it.price.toString() })
+                NumberField(price, { price = it }, "Price ₹", maxDigits = 4)
             }
         },
         confirmButton = {
-            Button(enabled = name.isNotBlank() && (price.toLongOrNull() ?: 0) > 0, onClick = { onSave(name, category, price.toLong(), color) }) { Text("Add") }
+            Button(
+                enabled = name.isNotBlank() && type.isNotBlank() && (price.toLongOrNull() ?: 0) > 0,
+                onClick = { onSave(name, type, category, price.toLong(), photo) },
+            ) { Text("Add") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
@@ -382,7 +456,7 @@ private fun FixedCosts(costs: List<FixedCostEntity>, vm: SettingsViewModel) {
             title = { SoftDialogMotion(); Text("${kind.label} per month") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    NumberField(amount, { amount = it }, "Amount â‚¹ per month")
+                    NumberField(amount, { amount = it }, "Amount ₹ per month")
                     DatePickText(date, "From ${date.format(fromFormat)}", { date = it }, color = Nutrice.Purple, allowFuture = true)
                     Text("Earlier days keep the old amount.", fontSize = 12.sp, color = Nutrice.Muted)
                 }
