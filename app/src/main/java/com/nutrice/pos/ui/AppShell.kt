@@ -22,6 +22,11 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -98,6 +103,7 @@ enum class Dest(val label: String, @param:DrawableRes val icon: Int, val ownerOn
 private val phoneTabs = listOf(Dest.Billing, Dest.Bills, Dest.Stock, Dest.DayClose)
 
 /** Side rail on tablets (>= 600dp wide), bottom bar with a More page on phones. Locked behind a PIN once one is set. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AppShell() {
     val app = LocalContext.current.applicationContext as NutriceApp
@@ -129,12 +135,12 @@ fun AppShell() {
         BackHandler(enabled = back != null) { back?.invoke() }
         CompositionLocalProvider(LocalShowBack provides (back != null)) {
         if (wide) {
-            Row(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxSize().imePadding()) {
                 SideRail(dest, onLock = if (lockable) ({ app.role.value = null }) else null, onPick = open)
                 AnimatedScreen(dest, Modifier.weight(1f)) { d -> DestinationScreen(d ?: dest, Modifier.fillMaxSize(), onOpenStock = { open(Dest.Stock) }) }
             }
         } else {
-            Column(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().imePadding()) {
                 // null = the More page, so it animates like any other screen
                 AnimatedScreen(if (showMore) null else dest, Modifier.weight(1f)) { d ->
                     if (d == null) {
@@ -143,13 +149,15 @@ fun AppShell() {
                         DestinationScreen(d, Modifier.fillMaxSize(), onOpenStock = { open(Dest.Stock) })
                     }
                 }
-                Row(
-                    Modifier.fillMaxWidth().background(Nutrice.Plum).navigationBarsPadding().height(72.dp).selectableGroup(),
+                // hidden while typing so the field being filled keeps the room above the keyboard
+                if (!WindowInsets.isImeVisible) Row(
+                    Modifier.fillMaxWidth().background(Nutrice.Plum).navigationBarsPadding().selectableGroup(),
                 ) {
+                    // min height, not fixed, so labels still fit at large system font sizes
                     phoneTabs.forEach { d ->
-                        NavItem(d.label, d.icon, !showMore && d == dest, Modifier.weight(1f).fillMaxHeight()) { open(d) }
+                        NavItem(d.label, d.icon, !showMore && d == dest, Modifier.weight(1f).heightIn(min = 72.dp)) { open(d) }
                     }
-                    NavItem("More", R.drawable.ic_nav_more, showMore || dest !in phoneTabs, Modifier.weight(1f).fillMaxHeight()) {
+                    NavItem("More", R.drawable.ic_nav_more, showMore || dest !in phoneTabs, Modifier.weight(1f).heightIn(min = 72.dp)) {
                         showMore = true
                     }
                 }

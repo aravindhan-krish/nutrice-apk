@@ -217,10 +217,10 @@ fun DayCloseScreen(modifier: Modifier = Modifier) {
             u.unclosed.forEach { d ->
                 Surface(
                     onClick = { vm.select(LocalDate.parse(d)) },
-                    color = Color(0xFFFFF1D6), shape = RoundedCornerShape(14.dp),
+                    color = Nutrice.Warning, shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp).fillMaxWidth(),
                 ) {
-                    Text("${LocalDate.parse(d).format(dayFormat)} was never closed. Tap to count and close it.", Modifier.padding(14.dp), color = Color(0xFF7A4B00), fontWeight = FontWeight.SemiBold)
+                    Text("${LocalDate.parse(d).format(dayFormat)} was never closed. Tap to count and close it.", Modifier.padding(14.dp), color = Nutrice.OnWarning, fontWeight = FontWeight.SemiBold)
                 }
             }
             if (!u.isToday) {
@@ -279,7 +279,7 @@ private fun DayBody(u: DayUi, isOwner: Boolean, vm: DayCloseViewModel) {
             Line("+ Cash sales", rupees(u.cash))
             Line("− Cash expenses", rupees(u.cashExpenses))
             Line("Expected in drawer", rupees(u.expected), bold = true)
-            Text("Check the GPay app shows ${rupees(u.gpay)} for the day.", fontSize = 13.sp, color = Color(0xFF1F3F9E), modifier = Modifier.background(Color(0xFFE4ECFF), RoundedCornerShape(12.dp)).padding(10.dp))
+            Text("Check the GPay app shows ${rupees(u.gpay)} for the day.", fontSize = 13.sp, color = Nutrice.OnInfo, modifier = Modifier.background(Nutrice.Info, RoundedCornerShape(12.dp)).padding(10.dp))
         }
     }
     val drawer: @Composable (Modifier) -> Unit = { m ->
@@ -288,7 +288,7 @@ private fun DayBody(u: DayUi, isOwner: Boolean, vm: DayCloseViewModel) {
             if (!row.isClosed) {
                 notes.forEachIndexed { i, note ->
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(rupees(note), Modifier.width(64.dp).background(Color(0xFFFFF6E6), RoundedCornerShape(10.dp)).padding(vertical = 8.dp), fontWeight = FontWeight.Bold, color = Color(0xFF7A4B00), textAlign = TextAlign.Center)
+                        Text(rupees(note), Modifier.width(64.dp).background(Nutrice.MangoTint, RoundedCornerShape(10.dp)).padding(vertical = 8.dp), fontWeight = FontWeight.Bold, color = Nutrice.OnWarning, textAlign = TextAlign.Center)
                         Text("×", color = Nutrice.Muted)
                         NumberField(counts[i], { counts[i] = it }, "Notes", Modifier.width(110.dp), maxDigits = 4)
                         Text(rupees(note * (counts[i].toLongOrNull() ?: 0)), Modifier.weight(1f), fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End)
@@ -298,9 +298,9 @@ private fun DayBody(u: DayUi, isOwner: Boolean, vm: DayCloseViewModel) {
             }
             Line("Counted cash", rupees(closedCounted ?: counted), bold = true)
             val (text, bg, fg) = when {
-                difference == 0L -> Triple("Drawer matches", Color(0xFFE8F6EE), Color(0xFF1E6B3E))
-                difference < 0 -> Triple("${rupees(-difference)} short of expected", Color(0xFFFFF1D6), Color(0xFF7A4B00))
-                else -> Triple("${rupees(difference)} more than expected", Color(0xFFE4ECFF), Color(0xFF1F3F9E))
+                difference == 0L -> Triple("Drawer matches", Nutrice.Success, Nutrice.OnSuccess)
+                difference < 0 -> Triple("${rupees(-difference)} short of expected", Nutrice.Warning, Nutrice.OnWarning)
+                else -> Triple("${rupees(difference)} more than expected", Nutrice.Info, Nutrice.OnInfo)
             }
             // the status blends between matches / short / over as the count is typed
             val bgAnimated by animateColorAsState(bg, enter(Motion.SCREEN), label = "drawerBg")

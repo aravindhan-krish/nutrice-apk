@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -58,7 +59,7 @@ fun <T> ChoicePills(options: List<T>, selected: T, label: (T) -> String, onPick:
                 color = if (on) Nutrice.Lilac else Color.White,
                 contentColor = if (on) Nutrice.PurpleDeep else Nutrice.Ink,
                 border = BorderStroke(if (on) 2.dp else 1.5.dp, if (on) Nutrice.Purple else Nutrice.Line),
-                modifier = Modifier.height(44.dp).semantics { role = Role.RadioButton; this.selected = on },
+                modifier = Modifier.heightIn(min = 48.dp).semantics { role = Role.RadioButton; this.selected = on },
             ) {
                 Box(Modifier.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
                     Text(label(o), fontSize = 14.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold)

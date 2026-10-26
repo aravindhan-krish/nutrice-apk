@@ -21,6 +21,18 @@ object Nutrice {
     val Muted = Color(0xFF6E5A7B)
     val OnPlum = Color(0xFFE9DDF0)
     val Danger = Color(0xFFA61E4D)
+    val DangerSoft = Color(0xFFFCE4EC)
+    /** "Few left" text, softer than [Danger]'s out of stock. */
+    val LowStock = Color(0xFFB3261E)
+    /** Tile or row already in the bill. */
+    val MangoTint = Color(0xFFFFF6E6)
+    // status pairs: background, then the text that sits on it
+    val Warning = Color(0xFFFFF1D6)
+    val OnWarning = Color(0xFF7A4B00)
+    val Info = Color(0xFFE4ECFF)
+    val OnInfo = Color(0xFF1F3F9E)
+    val Success = Color(0xFFE8F6EE)
+    val OnSuccess = Color(0xFF1E6B3E)
 }
 
 private val Colors = lightColorScheme(

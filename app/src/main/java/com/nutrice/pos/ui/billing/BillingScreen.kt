@@ -60,7 +60,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -129,11 +135,20 @@ fun BillingScreen(modifier: Modifier = Modifier, onOpenStock: () -> Unit = {}) {
     val today = remember { app.days.today() }
     val dayLoad by remember(today) { app.days.observe(today).map { DayLoad(it) } }.collectAsStateWithLifecycle(initialValue = null)
     val scope = rememberCoroutineScope()
+    val openError = remember { SnackbarHostState() }
     when {
         dayLoad == null -> { Box(modifier.fillMaxSize()); return }
         dayLoad?.day == null -> {
-            ScreenFrame("Home", modifier) {
-                OpenDayCard({ float -> scope.launch { runCatching { app.days.open(float, app.signedInLabel()) } } })
+            Box(modifier.fillMaxSize()) {
+                ScreenFrame("Home", Modifier.fillMaxSize()) {
+                    OpenDayCard({ float ->
+                        scope.launch {
+                            runCatching { app.days.open(float, app.signedInLabel()) }
+                                .onFailure { openError.showSnackbar("Not opened: ${it.message}") }
+                        }
+                    })
+                }
+                SnackbarHost(openError, Modifier.align(Alignment.BottomCenter).padding(24.dp))
             }
             return
         }
@@ -156,8 +171,12 @@ fun BillingScreen(modifier: Modifier = Modifier, onOpenStock: () -> Unit = {}) {
 
     LaunchedEffect(cart.message) {
         cart.message?.let {
-            haptic.performHapticFeedback(if (cart.savedOk) HapticFeedbackType.Confirm else HapticFeedbackType.Reject)
-            snackbar.showSnackbar(it)
+            if (cart.undoLines != null) {
+                if (snackbar.showSnackbar(it, actionLabel = "Undo", withDismissAction = true) == SnackbarResult.ActionPerformed) vm.undoClear()
+            } else {
+                haptic.performHapticFeedback(if (cart.savedOk) HapticFeedbackType.Confirm else HapticFeedbackType.Reject)
+                snackbar.showSnackbar(it)
+            }
             vm.dismissMessage()
         }
     }
@@ -166,38 +185,73 @@ fun BillingScreen(modifier: Modifier = Modifier, onOpenStock: () -> Unit = {}) {
     BoxWithConstraints(modifier.fillMaxSize()) {
         val wide = maxWidth >= 840.dp
         BackHandler(enabled = !wide && showCart) { showCart = false }
-        Row(Modifier.fillMaxSize()) {
-            if (!wide && showCart) {
+        val reduce = LocalReduceMotion.current
+        val keyboard = LocalSoftwareKeyboardController.current
+        // phone bill rises from the "View bill" bar and sinks back into it
+        AnimatedContent(
+            targetState = !wide && showCart,
+            modifier = Modifier.fillMaxSize(),
+            transitionSpec = {
+                when {
+                    reduce -> EnterTransition.None togetherWith ExitTransition.None
+                    targetState -> (slideInVertically(tween(Motion.SCREEN, easing = EmphasizedEasing)) { it / 6 } + fadeIn(tween(Motion.STANDARD))) togetherWith
+                        fadeOut(tween(Motion.QUICK))
+                    else -> fadeIn(tween(Motion.STANDARD, delayMillis = 40)) togetherWith
+                        (slideOutVertically(tween(Motion.STANDARD)) { it / 6 } + fadeOut(tween(Motion.QUICK)))
+                }
+            },
+            label = "cartSheet",
+        ) { cartOnly ->
+            if (cartOnly) {
                 CartPanel(cart, vm, menu, Modifier.fillMaxSize(), onBack = { showCart = false })
-            } else {
+            } else Row(Modifier.fillMaxSize()) {
                 ScreenFrame("Home", Modifier.weight(1f)) {
                     Row(Modifier.padding(horizontal = 24.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(
                             query, { query = it },
                             placeholder = { Text("Search flavours") },
                             singleLine = true,
+                            trailingIcon = if (query.isEmpty()) null else ({
+                                IconButton(onClick = { query = "" }, Modifier.semantics { contentDescription = "Clear search" }) {
+                                    Text("×", fontSize = 24.sp, color = Nutrice.Muted)
+                                }
+                            }),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
                             shape = RoundedCornerShape(16.dp),
                             modifier = Modifier.weight(1f),
                         )
                         InStockToggle(inStockOnly, Modifier.padding(start = 10.dp)) { inStockOnly = it }
                     }
-                    val groups = menuGroups(menu.map { it.item })
+                    // remembered: every +/- tap recomposes this screen, the menu itself rarely changes
+                    val groups = remember(menu) { menuGroups(menu.map { it.item }) }
                     val group = cart.category.takeIf { it in groups } ?: groups.firstOrNull().orEmpty()
-                    CategoryTabs(group, groups, (if (inStockOnly) menu.filter { it.stock > 0 } else menu).map { it.item }, vm::pickCategory)
-                    if (menu.isNotEmpty() && menu.all { it.stock <= 0 }) NoStockBanner(onOpenStock)
+                    val tabItems = remember(menu, inStockOnly) { (if (inStockOnly) menu.filter { it.stock > 0 } else menu).map { it.item } }
+                    CategoryTabs(group, groups, tabItems, vm::pickCategory)
+                    if (remember(menu) { menu.isNotEmpty() && menu.all { it.stock <= 0 } }) NoStockBanner(onOpenStock)
                     Crossfade(group, Modifier.weight(1f), animationSpec = enter(), label = "priceGroup") { category ->
-                        LazyVerticalGrid(
+                        // a search spans every category, so the tabs don't hide a match
+                        // counted stock, not stock minus the bill, so a tile doesn't vanish while its last piece is being sold
+                        val shown = remember(menu, category, query, inStockOnly) {
+                            (if (query.isBlank()) menu.filter { it.item.menuGroup() == category }
+                                else menu.filter { it.item.name.contains(query.trim(), ignoreCase = true) })
+                                .let { if (inStockOnly) it.filter { i -> i.stock > 0 } else it }
+                        }
+                        if (shown.isEmpty() && menu.isNotEmpty()) {
+                            Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                                Text(
+                                    if (query.isNotBlank()) "No flavour matches “${query.trim()}”" else "Nothing in stock here",
+                                    fontSize = 16.sp, color = Nutrice.Muted, textAlign = TextAlign.Center,
+                                )
+                            }
+                        } else LazyVerticalGrid(
                             columns = GridCells.Adaptive(minSize = 160.dp),
                             contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 24.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.fillMaxSize(),
                         ) {
-                            // a search spans every category, so the tabs don't hide a match
-                            val shown = if (query.isBlank()) menu.filter { it.item.menuGroup() == category }
-                                else menu.filter { it.item.name.contains(query.trim(), ignoreCase = true) }
-                            // counted stock, not stock minus the bill, so a tile doesn't vanish while its last piece is being sold
-                            items(if (inStockOnly) shown.filter { it.stock > 0 } else shown, key = { it.item.id }) { item ->
+                            items(shown, key = { it.item.id }) { item ->
                                 val qty = cart.qtyOf(item.item.id)
                                 FlavourTile(item, qty, onAdd = { vm.add(item) },
                                     onRemove = { vm.change(item.item.id, item.item.name, item.item.price, -1) })
@@ -236,10 +290,10 @@ private data class DayLoad(val day: BusinessDayEntity?)
 private fun NoStockBanner(onOpenStock: () -> Unit) {
     Row(
         Modifier.padding(horizontal = 24.dp, vertical = 4.dp).fillMaxWidth()
-            .background(Color(0xFFFFF1D6), RoundedCornerShape(16.dp)).padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            .background(Nutrice.Warning, RoundedCornerShape(16.dp)).padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("No stock entered yet. Add today's pieces so tiles show what is left.", fontSize = 14.sp, color = Color(0xFF7A4B00), modifier = Modifier.weight(1f))
+        Text("No stock entered yet. Add today's pieces so tiles show what is left.", fontSize = 14.sp, color = Nutrice.OnWarning, modifier = Modifier.weight(1f))
         TextButton(onClick = onOpenStock) { Text("Go to Stock", fontWeight = FontWeight.Bold, color = Nutrice.PurpleDeep) }
     }
 }
@@ -306,7 +360,7 @@ internal fun CategoryTabs(current: String, groups: List<String>, items: List<Ite
                 color = if (selected) Nutrice.Plum else Color.White,
                 contentColor = if (selected) Color.White else Nutrice.PurpleDeep,
                 border = BorderStroke(2.dp, if (selected) Nutrice.Plum else Nutrice.Line),
-                modifier = Modifier.pressScale(press).height(48.dp).semantics { role = Role.Tab; this.selected = selected },
+                modifier = Modifier.pressScale(press).heightIn(min = 48.dp).semantics { role = Role.Tab; this.selected = selected },
             ) {
                 Row(Modifier.padding(start = 18.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(c, fontSize = 17.sp, fontWeight = FontWeight.Bold)
@@ -338,9 +392,9 @@ private fun FlavourTile(item: ItemWithStock, qty: Int, onAdd: () -> Unit, onRemo
             enabled = !out,
             interactionSource = press,
             shape = RoundedCornerShape(20.dp),
-            color = if (qty > 0) Color(0xFFFFF6E6) else Color.White,
+            color = if (qty > 0) Nutrice.MangoTint else Color.White,
             border = BorderStroke(2.dp, if (qty > 0) Nutrice.Mango else Nutrice.Lilac),
-            modifier = Modifier.fillMaxWidth().height(168.dp).semantics {
+            modifier = Modifier.fillMaxWidth().heightIn(min = 168.dp).semantics {
                 contentDescription = "Add ${item.item.name}, ${rupees(item.item.price)}" +
                     (if (qty > 0) ", $qty in bill" else "") + if (out) ", out of stock" else ", $left left"
             },
@@ -362,7 +416,7 @@ private fun FlavourTile(item: ItemWithStock, qty: Int, onAdd: () -> Unit, onRemo
                 Text(
                     if (out) "Out of stock" else "$left left",
                     fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-                    color = if (out) Nutrice.Danger else if (left <= item.item.lowStock) Color(0xFFB3261E) else Nutrice.Muted,
+                    color = if (out) Nutrice.Danger else if (left <= item.item.lowStock) Nutrice.LowStock else Nutrice.Muted,
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     StepButton("−", "One less ${item.item.name}", enabled = qty > 0, onClick = onRemove)
@@ -380,7 +434,9 @@ private fun FlavourTile(item: ItemWithStock, qty: Int, onAdd: () -> Unit, onRemo
 private fun CartPanel(cart: CartState, vm: BillingViewModel, menu: List<ItemWithStock>, modifier: Modifier, onBack: (() -> Unit)? = null) {
     Column(modifier.background(Color.White).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (onBack != null) TextButton(onClick = onBack) { Text("‹ Menu", fontSize = 16.sp, color = Nutrice.Purple) }
+            if (onBack != null) IconButton(onClick = onBack) {
+                Icon(painterResource(R.drawable.ic_back), contentDescription = "Back to menu", tint = Nutrice.Purple)
+            }
             Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
                 Text("Current bill", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = Nutrice.Ink)
                 Text("${cart.count} items", fontSize = 12.sp, color = Nutrice.Muted)
@@ -422,7 +478,7 @@ private fun CartPanel(cart: CartState, vm: BillingViewModel, menu: List<ItemWith
         }
 
         Column(
-            Modifier.fillMaxWidth().background(Color(0xFFFFFBF5)).padding(20.dp),
+            Modifier.fillMaxWidth().background(Nutrice.Cream).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(verticalAlignment = Alignment.Bottom) {

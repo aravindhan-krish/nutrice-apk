@@ -160,15 +160,15 @@ private fun StockLine(row: StockRow, onClick: () -> Unit) {
                 Box(Modifier.width(120.dp).height(8.dp).background(Nutrice.Lilac, RoundedCornerShape(50))) {
                     Box(
                         Modifier.fillMaxHeight().fillMaxWidth(fill)
-                            .background(if (out) Nutrice.Danger else if (low) Color(0xFFC9820F) else Nutrice.Purple, RoundedCornerShape(50)),
+                            .background(if (out) Nutrice.Danger else if (low) Nutrice.MangoShadow else Nutrice.Purple, RoundedCornerShape(50)),
                     )
                 }
                 Text("sold ${row.soldToday}", fontSize = 13.sp, color = Nutrice.Muted, modifier = Modifier.width(64.dp))
             }
             val (label, bg, fg) = when {
-                out -> Triple("Out", Color(0xFFFCE4EC), Nutrice.Danger)
-                low -> Triple("Low", Color(0xFFFFF1D6), Color(0xFF7A4B00))
-                else -> Triple("OK", Color(0xFFE8F6EE), Color(0xFF1E6B3E))
+                out -> Triple("Out", Nutrice.DangerSoft, Nutrice.Danger)
+                low -> Triple("Low", Nutrice.Warning, Nutrice.OnWarning)
+                else -> Triple("OK", Nutrice.Success, Nutrice.OnSuccess)
             }
             Text(label, Modifier.background(bg, RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 4.dp), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = fg)
         }

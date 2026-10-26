@@ -179,7 +179,7 @@ private fun SummaryCard(label: String, value: String, dark: Boolean, modifier: M
 @Composable
 private fun BillRow(row: BillWithItems, selected: Boolean, onClick: () -> Unit) {
     val cancelled = row.bill.status == BillStatus.CANCELLED
-    Surface(onClick = onClick, color = if (selected) Color(0xFFFFF6E6) else Color.White) {
+    Surface(onClick = onClick, color = if (selected) Nutrice.MangoTint else Color.White) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f)) {
                 Text(row.bill.billNo, fontSize = 14.sp, fontWeight = FontWeight.Bold)
@@ -200,10 +200,10 @@ private fun BillRow(row: BillWithItems, selected: Boolean, onClick: () -> Unit) 
 @Composable
 private fun PayChip(bill: BillEntity) {
     val (label, bg, fg) = when {
-        bill.status == BillStatus.CANCELLED -> Triple("Cancelled", Color(0xFFFCE4EC), Nutrice.Danger)
-        bill.method == PayMethod.GPAY.name -> Triple("GPay", Color(0xFFE4ECFF), Color(0xFF1F3F9E))
+        bill.status == BillStatus.CANCELLED -> Triple("Cancelled", Nutrice.DangerSoft, Nutrice.Danger)
+        bill.method == PayMethod.GPAY.name -> Triple("GPay", Nutrice.Info, Nutrice.OnInfo)
         bill.method == PayMethod.SPLIT.name -> Triple("Split", Nutrice.Lilac, Nutrice.PurpleDeep)
-        else -> Triple("Cash", Color(0xFFFFF1D6), Color(0xFF7A4B00))
+        else -> Triple("Cash", Nutrice.Warning, Nutrice.OnWarning)
     }
     Text(label, Modifier.background(bg, RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 4.dp), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = fg)
 }

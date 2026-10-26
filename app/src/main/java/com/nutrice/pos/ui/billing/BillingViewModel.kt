@@ -31,6 +31,8 @@ data class CartState(
     val message: String? = null,
     /** True when [message] reports a saved bill (success haptic), false for errors. */
     val savedOk: Boolean = false,
+    /** Lines wiped by the last Clear, so the snackbar can put them back. */
+    val undoLines: List<CartLine>? = null,
 ) {
     val total: Long get() = lines.sumOf { it.amount }
     val count: Int get() = lines.sumOf { it.qty }
@@ -58,10 +60,15 @@ class BillingViewModel(items: ItemDao, private val bills: BillRepository, privat
             existing == null -> s.lines
             else -> s.lines.mapNotNull { if (it.itemId == itemId) it.copy(qty = it.qty + delta).takeIf { l -> l.qty > 0 } else it }
         }
-        s.copy(lines = lines, message = null)
+        s.copy(lines = lines, message = null, undoLines = null)
     }
 
-    fun clear() = _cart.update { it.copy(lines = emptyList(), splitGpay = "", received = null) }
+    fun clear() = _cart.update {
+        if (it.lines.isEmpty()) it
+        else it.copy(lines = emptyList(), splitGpay = "", received = null, message = "Bill cleared", savedOk = false, undoLines = it.lines)
+    }
+
+    fun undoClear() = _cart.update { s -> s.undoLines?.let { s.copy(lines = it, undoLines = null, message = null) } ?: s }
 
     // received is per cash amount due, so it resets when that amount's meaning changes
     fun pickMethod(m: PayMethod) = _cart.update { it.copy(method = m, received = null) }
@@ -70,7 +77,7 @@ class BillingViewModel(items: ItemDao, private val bills: BillRepository, privat
 
     fun setReceived(amount: Long) = _cart.update { it.copy(received = amount) }
 
-    fun dismissMessage() = _cart.update { it.copy(message = null, savedOk = false) }
+    fun dismissMessage() = _cart.update { it.copy(message = null, savedOk = false, undoLines = null) }
 
     fun charge() {
         val s = _cart.value
