@@ -98,7 +98,7 @@ data class StockMoveEntity(
     @ColumnInfo(name = "ref_id") val refId: Long? = null,
     val reason: String? = null,
     @ColumnInfo(name = "created_at") val createdAt: Long,
-    /** Cost per piece in rupees, stock-in only. */
+    /** Cost per piece in rupees from older stock-ins. No longer recorded: profit uses the price group's buying price. */
     @ColumnInfo(name = "unit_cost") val unitCost: Long? = null,
 )
 

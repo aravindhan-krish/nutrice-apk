@@ -29,8 +29,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -151,7 +149,12 @@ fun ReportsScreen(modifier: Modifier = Modifier) {
     }
 
     Box(modifier.fillMaxSize()) {
-        ScreenFrame("My Nutrice") {
+        // in the header, not under the dashboard where it was missed; it saves the month picked below
+        ScreenFrame("My Nutrice", actions = {
+            TextButton(onClick = { export.launch("nutrice-$month.xlsx") }) {
+                Text("Export ${month.format(shortMonthFormat)}", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }) {
             val u = ui ?: return@ScreenFrame
             val r = u.report
             BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -168,12 +171,6 @@ fun ReportsScreen(modifier: Modifier = Modifier) {
                         }
                     }
                     Kpis(r, u.before, wide)
-                    Button(
-                        onClick = { export.launch("nutrice-$month.xlsx") },
-                        modifier = Modifier.fillMaxWidth().height(52.dp),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Nutrice.Mango, contentColor = Nutrice.Plum),
-                    ) { Text("Export ${month.format(monthFormat)} to Excel", fontSize = 16.sp, fontWeight = FontWeight.Bold) }
                     DailyChart(r)
                     if (wide) {
                         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {

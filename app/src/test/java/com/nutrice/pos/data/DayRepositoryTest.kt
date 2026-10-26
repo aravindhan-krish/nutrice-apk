@@ -81,6 +81,22 @@ class DayRepositoryTest {
     }
 
     @Test
+    fun closedCountCanBeCorrectedButNothingElse() = runBlocking {
+        days.open(1_000, "Staff")
+        bills.save(listOf(mango), Payment(PayMethod.CASH, 50, 0), "Staff")
+        assertTrue(runCatching { days.correctCount("2026-10-04", 1_050) }.isFailure) // still open: count at close instead
+        days.close("2026-10-04", 50, "Staff") // ₹1,000 in notes missed
+
+        days.correctCount("2026-10-04", 1_050)
+
+        val z = db.dayDao().get("2026-10-04")!!
+        assertEquals(1_050L, z.countedCash)
+        assertEquals(50L, z.cashSales)
+        assertTrue(z.isClosed)
+        assertTrue(runCatching { days.correctCount("2026-10-04", -1) }.isFailure)
+    }
+
+    @Test
     fun dayOpensOnceAndNeedsAFloat() = runBlocking {
         assertTrue(runCatching { days.open(-1, "Staff") }.isFailure)
         days.open(300, "Staff")

@@ -131,7 +131,7 @@ fun rememberOwnerGate(): OwnerGate {
         var wrongs by remember { mutableIntStateOf(0) }
         val submit = {
             if (Pin.verify(pin, current[SettingKey.OWNER_PIN])) {
-                app.role.value = Role.OWNER
+                // this one action only: the session stays staff, so the next owner action asks again
                 pending = null
                 action()
             } else {

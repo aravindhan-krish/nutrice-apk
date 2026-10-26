@@ -1,8 +1,11 @@
 package com.nutrice.pos.data
 
 import androidx.room.withTransaction
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlinx.coroutines.flow.Flow
 
 /** Drawer cash that should be there: float + cash sales − cash paid out. */
@@ -39,8 +42,8 @@ class DayRepository(
     suspend fun close(day: String, countedCash: Long, by: String): BusinessDayEntity {
         require(countedCash >= 0) { "Counted cash cannot be negative" }
         return db.withTransaction {
-            val open = dao.get(day) ?: error("$day was never opened")
-            check(!open.isClosed) { "$day is already closed" }
+            val open = dao.get(day) ?: error("${shown(day)} was never opened")
+            check(!open.isClosed) { "${shown(day)} is already closed" }
             val sales = dao.salesOn(day)
             dao.close(
                 day = day, closedAt = millis(now()), closedBy = by, counted = countedCash,
@@ -50,9 +53,18 @@ class DayRepository(
             dao.get(day)!!
         }
     }
+
+    /** Fixes a miscounted drawer on a closed day. Only the count changes; sales and expenses stay frozen. */
+    suspend fun correctCount(day: String, countedCash: Long) {
+        require(countedCash >= 0) { "Counted cash cannot be negative" }
+        check(dao.correctCount(day, countedCash) == 1) { "${shown(day)} is not closed yet" }
+    }
 }
 
 /** Throws when [day] has been closed: a locked day takes no new bills, cancels or expenses. */
 suspend fun AppDatabase.requireDayOpenForChanges(day: String) {
-    check(dayDao().get(day)?.isClosed != true) { "$day is closed" }
+    check(dayDao().get(day)?.isClosed != true) { "${shown(day)} is closed and locked" }
 }
+
+/** "29 Oct" for messages; staff never see raw ISO dates. */
+private fun shown(day: String): String = LocalDate.parse(day).format(DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH))

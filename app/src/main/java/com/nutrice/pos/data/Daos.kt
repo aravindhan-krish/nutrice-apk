@@ -27,6 +27,10 @@ interface ItemDao {
     @Query("UPDATE item SET price = :price WHERE id = :id")
     suspend fun setPrice(id: Long, price: Long)
 
+    /** Moves an item to another price group; price and buying cost always come from the group together. */
+    @Query("UPDATE item SET category = :category, price = :price WHERE id = :id")
+    suspend fun setPriceGroup(id: Long, category: String, price: Long)
+
     @Query("SELECT * FROM item ORDER BY sort")
     fun observeAll(): Flow<List<ItemEntity>>
 
@@ -67,6 +71,9 @@ interface ExpenseDao {
 
     @Insert
     suspend fun insert(expense: ExpenseEntity): Long
+
+    @Query("DELETE FROM expense WHERE id = :id")
+    suspend fun delete(id: Long)
 }
 
 @Dao
@@ -165,6 +172,9 @@ interface DayDao {
         """,
     )
     suspend fun close(day: String, closedAt: Long, closedBy: String, counted: Long, cashSales: Long, gpaySales: Long, bills: Int, cashExpenses: Long): Int
+
+    @Query("UPDATE business_day SET counted_cash = :counted WHERE day = :day AND closed_at IS NOT NULL")
+    suspend fun correctCount(day: String, counted: Long): Int
 
     /** [prefix] is a month ("2026-10") or a single day ("2026-10-04"). */
     @Query(

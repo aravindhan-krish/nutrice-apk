@@ -48,9 +48,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.compose.foundation.clickable
 import com.nutrice.pos.NutriceApp
+import com.nutrice.pos.data.DayRepository
 import com.nutrice.pos.data.ExpenseEntity
 import com.nutrice.pos.data.ExpenseRepository
+import com.nutrice.pos.data.expectedCash
+import com.nutrice.pos.ui.rememberOwnerGate
+import kotlinx.coroutines.flow.combine
 import com.nutrice.pos.domain.ExpenseCategory
 import com.nutrice.pos.domain.PayMethod
 import com.nutrice.pos.domain.rupees
@@ -81,12 +86,18 @@ fun List<ExpenseEntity>.byCategory(): List<Pair<ExpenseCategory, Long>> =
         .sortedByDescending { it.second }
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class ExpensesViewModel(private val repo: ExpenseRepository) : ViewModel() {
+class ExpensesViewModel(private val repo: ExpenseRepository, days: DayRepository) : ViewModel() {
     private val _month = MutableStateFlow(YearMonth.now())
     val month = _month.asStateFlow()
     val rows: StateFlow<List<ExpenseEntity>> = _month
         .flatMapLatest { repo.observeMonth(it.toString()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    // shortcut: "today" is fixed when the screen opens, like Stock; reopen Expenses after midnight
+    private val today = days.today()
+    /** Cash today's drawer should hold; null until the day is opened. */
+    val drawer: StateFlow<Long?> = combine(days.observe(today), days.observeSales(today), days.observeCashExpenses(today)) { row, sales, spent ->
+        row?.let { expectedCash(it.openingCash, sales.firstOrNull()?.cash ?: 0, spent) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
     private val _message = MutableStateFlow<String?>(null)
     val message = _message.asStateFlow()
 
@@ -98,6 +109,10 @@ class ExpensesViewModel(private val repo: ExpenseRepository) : ViewModel() {
         _message.value = runCatching { repo.add(amount, category, paidTo, method, note) }
             .fold({ "Expense saved: ${rupees(amount)} ${category.label}" }, { "Not saved: ${it.message}" })
     }
+
+    fun delete(e: ExpenseEntity) = viewModelScope.launch {
+        _message.value = runCatching { repo.delete(e) }.fold({ "Expense deleted: ${rupees(e.amount)} to ${e.paidTo}" }, { "Not deleted: ${it.message}" })
+    }
 }
 
 private val monthFormat = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH)
@@ -106,11 +121,14 @@ private val dayFormat = DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH
 @Composable
 fun ExpensesScreen(modifier: Modifier = Modifier) {
     val app = LocalContext.current.applicationContext as NutriceApp
-    val vm: ExpensesViewModel = viewModel { ExpensesViewModel(app.expenses) }
+    val vm: ExpensesViewModel = viewModel { ExpensesViewModel(app.expenses, app.days) }
     val month by vm.month.collectAsStateWithLifecycle()
     val rows by vm.rows.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
+    val drawer by vm.drawer.collectAsStateWithLifecycle()
     var adding by rememberSaveable { mutableStateOf(false) }
+    var removing by remember { mutableStateOf<ExpenseEntity?>(null) }
+    val gate = rememberOwnerGate()
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(message) { message?.let { snackbar.showSnackbar(it); vm.dismissMessage() } }
     val total = rows.sumOf { it.amount }
@@ -163,7 +181,10 @@ fun ExpensesScreen(modifier: Modifier = Modifier) {
                 Surface(shape = RoundedCornerShape(20.dp), color = Color.White, border = BorderStroke(1.5.dp, Nutrice.Lilac), modifier = Modifier.weight(1f).fillMaxWidth()) {
                     LazyColumn {
                         items(rows, key = { it.id }) { e ->
-                            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(
+                                Modifier.fillMaxWidth().clickable(onClickLabel = "Delete expense") { removing = e }.padding(horizontal = 16.dp, vertical = 13.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
                                 Text(LocalDate.parse(e.day).format(dayFormat), fontSize = 14.sp, color = Nutrice.Muted, modifier = Modifier.width(96.dp))
                                 Text(
                                     ExpenseCategory.valueOf(e.category).label,
@@ -186,18 +207,31 @@ fun ExpensesScreen(modifier: Modifier = Modifier) {
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(24.dp))
     }
 
-    if (adding) AddExpenseDialog(onDismiss = { adding = false }) { a, c, to, m, note -> vm.add(a, c, to, m, note); adding = false }
+    if (adding) AddExpenseDialog(drawer, onDismiss = { adding = false }) { a, c, to, m, note -> vm.add(a, c, to, m, note); adding = false }
+    removing?.let { e ->
+        AlertDialog(
+            onDismissRequest = { removing = null },
+            title = { SoftDialogMotion(); Text("Delete this expense?") },
+            text = { Text("${rupees(e.amount)} ${ExpenseCategory.valueOf(e.category).label} to ${e.paidTo} on ${LocalDate.parse(e.day).format(dayFormat)}. Owner only; a closed day keeps its expenses.") },
+            confirmButton = {
+                Button(onClick = { removing = null; gate.run { vm.delete(e) } }, colors = ButtonDefaults.buttonColors(containerColor = Nutrice.Danger)) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { removing = null }) { Text("Keep") } },
+        )
+    }
 }
 
 // shortcut: expenses are always dated today; back-dating needs a date picker, add it if the owner enters late
+/** [drawer] is the cash today's drawer should hold, null before the day is opened. */
 @Composable
-private fun AddExpenseDialog(onDismiss: () -> Unit, onSave: (Long, ExpenseCategory, String, PayMethod, String) -> Unit) {
+private fun AddExpenseDialog(drawer: Long?, onDismiss: () -> Unit, onSave: (Long, ExpenseCategory, String, PayMethod, String) -> Unit) {
     var amount by rememberSaveable { mutableStateOf("") }
     var category by rememberSaveable { mutableStateOf(ExpenseCategory.SELAVU) }
     var paidTo by rememberSaveable { mutableStateOf("") }
     var method by rememberSaveable { mutableStateOf(PayMethod.CASH) }
     var note by rememberSaveable { mutableStateOf("") }
     val value = amount.toLongOrNull()
+    val overDrawer = method == PayMethod.CASH && drawer != null && value != null && value > drawer
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { SoftDialogMotion(); Text("Add expense") },
@@ -207,11 +241,17 @@ private fun AddExpenseDialog(onDismiss: () -> Unit, onSave: (Long, ExpenseCatego
                 ChoicePills(ExpenseCategory.entries, category, { it.label }, { category = it })
                 OutlinedTextField(paidTo, { paidTo = it }, label = { Text("Paid to") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 ChoicePills(listOf(PayMethod.CASH, PayMethod.GPAY), method, { if (it == PayMethod.CASH) "Cash drawer" else "GPay" }, { method = it })
+                if (method == PayMethod.CASH && drawer != null) {
+                    Text(
+                        if (overDrawer) "More than the ${rupees(drawer)} in the drawer. Pay by GPay or check the amount." else "${rupees(drawer)} in the drawer",
+                        fontSize = 12.sp, color = if (overDrawer) Nutrice.Danger else Nutrice.Muted,
+                    )
+                }
                 OutlinedTextField(note, { note = it }, label = { Text("Note (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             }
         },
         confirmButton = {
-            Button(enabled = value != null && value > 0 && paidTo.isNotBlank(), onClick = { onSave(value ?: 0, category, paidTo, method, note) }) { Text("Save") }
+            Button(enabled = value != null && value > 0 && paidTo.isNotBlank() && !overDrawer, onClick = { onSave(value ?: 0, category, paidTo, method, note) }) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )

@@ -1,4 +1,4 @@
-﻿package com.nutrice.pos.ui.settings
+package com.nutrice.pos.ui.settings
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
@@ -11,7 +11,10 @@ import com.nutrice.pos.ui.billing.itemPhoto
 import com.nutrice.pos.ui.billing.uploadedPhoto
 import com.nutrice.pos.ui.SoftDialogMotion
 import android.content.ContentResolver
+import android.content.Context
 import android.content.Intent
+import android.os.Environment
+import android.provider.DocumentsContract
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
@@ -90,6 +93,12 @@ import com.nutrice.pos.domain.FixedCostKind
 import com.nutrice.pos.domain.Pin
 import com.nutrice.pos.domain.Role
 import com.nutrice.pos.domain.rupees
+import com.nutrice.pos.domain.rupeesPaise
+import com.nutrice.pos.ui.billing.CategoryTabs
+import com.nutrice.pos.ui.billing.menuGroup
+import com.nutrice.pos.ui.billing.menuGroups
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import com.nutrice.pos.ui.ChoicePills
 import com.nutrice.pos.ui.DatePickText
 import com.nutrice.pos.ui.NumberField
@@ -121,6 +130,9 @@ class SettingsViewModel(private val app: NutriceApp) : ViewModel() {
 
     fun setPin(key: String, pin: String) = act("PIN saved") {
         require(Pin.isValid(pin)) { "PIN must be 4 to 6 digits" }
+        // the lock screen tries the owner PIN first, so a shared PIN would never sign anyone in as staff
+        val other = if (key == SettingKey.OWNER_PIN) SettingKey.STAFF_PIN else SettingKey.OWNER_PIN
+        require(!Pin.verify(pin, db.settingsDao().get(other))) { "Owner and staff PINs must be different" }
         db.settingsDao().put(key, Pin.hash(pin))
         // the owner who just set the first PIN stays signed in instead of being locked out
         if (key == SettingKey.OWNER_PIN) app.role.value = Role.OWNER
@@ -135,22 +147,21 @@ class SettingsViewModel(private val app: NutriceApp) : ViewModel() {
         db.settingsDao().insertFixedCost(FixedCostEntity(kind = kind.name, monthlyAmount = amount, fromDate = from.toString()))
     }
 
-    fun setPrice(item: ItemEntity, price: Long) = act("${item.name} is now ${rupees(price)}") {
-        require(price > 0) { "Price must be more than 0" }
-        db.itemDao().setPrice(item.id, price)
+    fun setPriceGroup(item: ItemEntity, group: Category) = act("${item.name} is now ${rupees(group.price)}") {
+        db.itemDao().setPriceGroup(item.id, group.name, group.price)
     }
 
     fun setHidden(item: ItemEntity, hidden: Boolean) = act(if (hidden) "${item.name} hidden from billing" else "${item.name} shown on billing") {
         db.itemDao().setHidden(item.id, hidden)
     }
 
-    fun addItem(name: String, type: String, category: Category, price: Long, photo: String?) = act("$name added") {
+    /** The price is the group's: profit uses the group's buying price, so a free price would show false profit. */
+    fun addItem(name: String, type: String, category: Category, photo: String?) = act("$name added") {
         require(name.isNotBlank()) { "Name is required" }
         require(type.isNotBlank()) { "Type is required" }
-        require(price > 0) { "Price must be more than 0" }
         val dao = db.itemDao()
         // color is only the fallback circle when the photo file is missing
-        dao.insert(ItemEntity(name = name.trim(), type = type.trim(), category = category.name, price = price, color = 0xFFF6A821, sort = dao.maxSort() + 1, photo = photo))
+        dao.insert(ItemEntity(name = name.trim(), type = type.trim(), category = category.name, price = category.price, color = 0xFFF6A821, sort = dao.maxSort() + 1, photo = photo))
     }
 
     /** Shrinks the picked photo to a small JPEG in app storage and returns its file name; null if it could not be read. */
@@ -216,14 +227,17 @@ fun MenuScreen(modifier: Modifier = Modifier) {
     val message by vm.message.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(message) { message?.let { snackbar.showSnackbar(it); vm.dismissMessage() } }
-    var category by rememberSaveable { mutableStateOf(Category.P25) }
-    val shown = items.filter { it.category == category.name }
+    // same tabs as Home, so the owner finds a flavour where the counter sees it
+    var picked by rememberSaveable { mutableStateOf("Ice Cream · ₹25") }
+    val groups = menuGroups(items)
+    val tab = picked.takeIf { it in groups } ?: groups.firstOrNull().orEmpty()
+    val shown = items.filter { it.menuGroup() == tab }
 
     Box(modifier.fillMaxSize()) {
         ScreenFrame("Menu") {
             Box(Modifier.weight(1f).fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 24.dp), contentAlignment = Alignment.TopCenter) {
                 Card(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
-                    MenuHeader(category, { category = it }, (typeSuggestions + items.map { it.type }).distinct(), vm)
+                    MenuHeader(tab, groups, items, { picked = it }, (typeSuggestions + items.map { it.type }).distinct(), vm)
                     LazyColumn(Modifier.weight(1f)) { menuRows(shown, vm) }
                 }
             }
@@ -243,8 +257,10 @@ private fun Card(modifier: Modifier = Modifier, content: @Composable ColumnScope
 private fun Title(text: String) = Text(text, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = Nutrice.Ink)
 
 @Composable
-private fun MenuHeader(category: Category, onPick: (Category) -> Unit, types: List<String>, vm: SettingsViewModel) {
+private fun MenuHeader(tab: String, groups: List<String>, items: List<ItemEntity>, onPick: (String) -> Unit, types: List<String>, vm: SettingsViewModel) {
     var adding by rememberSaveable { mutableStateOf(false) }
+    // a new flavour starts in the tab on screen
+    val first = items.firstOrNull { it.menuGroup() == tab }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Title("Menu")
@@ -253,11 +269,20 @@ private fun MenuHeader(category: Category, onPick: (Category) -> Unit, types: Li
                 Text("+ Add flavour", fontWeight = FontWeight.Bold)
             }
         }
-        ChoicePills(Category.entries, category, { it.label }, onPick)
+        CategoryTabs(tab, groups, items, onPick, sidePadding = 0.dp)
         Text("Price changes apply to new bills only. Old bills keep their price.", fontSize = 12.sp, color = Nutrice.Muted)
     }
-    if (adding) AddItemDialog(category, types, vm::savePhoto, onDismiss = { adding = false }) { n, t, c, p, photo -> vm.addItem(n, t, c, p, photo); adding = false }
+    if (adding) {
+        AddItemDialog(first?.let { groupOf(it) } ?: Category.P25, first?.type ?: "Ice Cream", types, vm::savePhoto, onDismiss = { adding = false }) { n, t, c, photo ->
+            vm.addItem(n, t, c, photo); adding = false
+        }
+    }
 }
+
+private fun groupOf(item: ItemEntity): Category? = Category.entries.firstOrNull { it.name == item.category }
+
+/** "Sells at ₹40 · buying price ₹26", so the owner sees what a price group means for profit. */
+private fun Category.priceLine() = "Sells at ${rupees(price)} · buying price ${rupeesPaise(costPaise)}"
 
 private fun LazyListScope.menuRows(items: List<ItemEntity>, vm: SettingsViewModel) {
     items(items, key = { it.id }) { item -> MenuRow(item, vm) }
@@ -284,18 +309,25 @@ private fun MenuRow(item: ItemEntity, vm: SettingsViewModel) {
                 checked = !item.hidden,
                 onCheckedChange = { vm.setHidden(item, !it) },
                 colors = SwitchDefaults.colors(checkedTrackColor = Nutrice.Purple),
+                modifier = Modifier.semantics { contentDescription = "Show ${item.name} on billing" },
             )
         }
         HorizontalDivider(color = Nutrice.Lilac)
     }
     if (editing) {
-        var price by remember { mutableStateOf(item.price.toString()) }
+        var group by remember { mutableStateOf(groupOf(item)) }
         AlertDialog(
             onDismissRequest = { editing = false },
             title = { SoftDialogMotion(); Text("Price of ${item.name}") },
-            text = { NumberField(price, { price = it }, "Price ₹", maxDigits = 4) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ChoicePills(Category.entries, group, { it?.label.orEmpty() }, { group = it })
+                    Text(group?.priceLine() ?: "Now ${rupees(item.price)}, outside every price group. Pick one.", fontSize = 13.sp, color = Nutrice.Muted)
+                }
+            },
             confirmButton = {
-                Button(enabled = (price.toLongOrNull() ?: 0) > 0, onClick = { vm.setPrice(item, price.toLong()); editing = false }) { Text("Save") }
+                val g = group
+                Button(enabled = g != null && (g.name != item.category || g.price != item.price), onClick = { if (g != null) vm.setPriceGroup(item, g); editing = false }) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { editing = false }) { Text("Cancel") } },
         )
@@ -305,17 +337,17 @@ private fun MenuRow(item: ItemEntity, vm: SettingsViewModel) {
 @Composable
 private fun AddItemDialog(
     start: Category,
+    startType: String,
     types: List<String>,
     savePhoto: suspend (Uri) -> String?,
     onDismiss: () -> Unit,
-    onSave: (String, String, Category, Long, String?) -> Unit,
+    onSave: (String, String, Category, String?) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var name by rememberSaveable { mutableStateOf("") }
-    var type by rememberSaveable { mutableStateOf(if (start == Category.KULFI) "Kulfi" else "Ice Cream") }
+    var type by rememberSaveable { mutableStateOf(startType) }
     var category by rememberSaveable { mutableStateOf(start) }
-    var price by rememberSaveable { mutableStateOf(start.price.toString()) }
     var photo by rememberSaveable { mutableStateOf<String?>(null) }
     val preview: ImageBitmap? = photo?.let { remember(it) { uploadedPhoto(context, it) } }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -341,14 +373,14 @@ private fun AddItemDialog(
                 ChoicePills(types, type, { it }, { type = it })
                 OutlinedTextField(type, { type = it }, label = { Text("Or type a new category") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Text("Price group", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Nutrice.Muted)
-                ChoicePills(Category.entries, category, { it.label }, { category = it; price = it.price.toString() })
-                NumberField(price, { price = it }, "Price ₹", maxDigits = 4)
+                ChoicePills(Category.entries, category, { it.label }, { category = it })
+                Text(category.priceLine(), fontSize = 13.sp, color = Nutrice.Muted)
             }
         },
         confirmButton = {
             Button(
-                enabled = name.isNotBlank() && type.isNotBlank() && (price.toLongOrNull() ?: 0) > 0,
-                onClick = { onSave(name, type, category, price.toLong(), photo) },
+                enabled = name.isNotBlank() && type.isNotBlank(),
+                onClick = { onSave(name, type, category, photo) },
             ) { Text("Add") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
@@ -364,7 +396,9 @@ private fun OtherSections(s: Map<String, String>, costs: List<FixedCostEntity>, 
             Text("No owner PIN yet: anyone can open Settings and cancel bills. Set one to lock the app.", fontSize = 13.sp, color = Nutrice.Danger)
         }
         PinRow("Owner", "Reports, prices, cancel bills, stock count", s[SettingKey.OWNER_PIN] != null) { pinFor = SettingKey.OWNER_PIN }
-        PinRow("Staff", "Billing, stock in, expenses", s[SettingKey.STAFF_PIN] != null, onRemove = vm::removeStaffPin) { pinFor = SettingKey.STAFF_PIN }
+        // a staff PIN does nothing until an owner PIN turns the lock on
+        val ownerSet = s[SettingKey.OWNER_PIN] != null
+        PinRow("Staff", if (ownerSet) "Billing, stock in, expenses" else "Set the owner PIN first", s[SettingKey.STAFF_PIN] != null, onRemove = vm::removeStaffPin, canSet = ownerSet) { pinFor = SettingKey.STAFF_PIN }
     }
     TextSetting("Shop and bill header", "Shop name", s[SettingKey.SHOP_NAME] ?: "Nutrice Panagudi") { vm.setText(SettingKey.SHOP_NAME, it, "Shop name") }
     TextSetting(null, "GPay UPI ID", s[SettingKey.UPI_ID].orEmpty()) { vm.setText(SettingKey.UPI_ID, it, "UPI ID") }
@@ -376,14 +410,14 @@ private fun OtherSections(s: Map<String, String>, costs: List<FixedCostEntity>, 
 }
 
 @Composable
-private fun PinRow(name: String, rights: String, isSet: Boolean, onRemove: (() -> Unit)? = null, onSet: () -> Unit) {
+private fun PinRow(name: String, rights: String, isSet: Boolean, onRemove: (() -> Unit)? = null, canSet: Boolean = true, onSet: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f)) {
-            Text(name + if (isSet) " Â· set" else " Â· not set", fontWeight = FontWeight.Bold)
+            Text(name + if (isSet) " · set" else " · not set", fontWeight = FontWeight.Bold)
             Text(rights, fontSize = 12.sp, color = Nutrice.Muted)
         }
         if (isSet && onRemove != null) TextButton(onClick = onRemove) { Text("Remove", color = Nutrice.Danger) }
-        OutlinedButton(onClick = onSet) { Text(if (isSet) "Change" else "Set") }
+        OutlinedButton(onClick = onSet, enabled = canSet) { Text(if (isSet) "Change" else "Set") }
     }
 }
 
@@ -397,7 +431,7 @@ private fun SetPinDialog(title: String, onDismiss: () -> Unit, onSave: (String) 
         title = { SoftDialogMotion(); Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("New PIN (4â€“6 digits)" to pin, "Type it again" to again).forEachIndexed { i, (label, v) ->
+                listOf("New PIN (4–6 digits)" to pin, "Type it again" to again).forEachIndexed { i, (label, v) ->
                     OutlinedTextField(
                         value = v,
                         onValueChange = { t -> val d = t.filter(Char::isDigit).take(6); if (i == 0) pin = d else again = d },
@@ -437,16 +471,16 @@ private fun FixedCosts(costs: List<FixedCostEntity>, vm: SettingsViewModel) {
             val current = history.firstOrNull()
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(if (current == null) "${kind.label} Â· not set" else "${kind.label} Â· ${rupees(current.monthlyAmount)} / month", fontWeight = FontWeight.Bold)
+                    Text(if (current == null) "${kind.label} · not set" else "${kind.label} · ${rupees(current.monthlyAmount)} / month", fontWeight = FontWeight.Bold)
                     current?.let { c ->
                         val before = history.getOrNull(1)
-                        Text("From ${c.fromDate}" + (before?.let { " Â· was ${rupees(it.monthlyAmount)}" } ?: ""), fontSize = 12.sp, color = Nutrice.Muted)
+                        Text("From ${LocalDate.parse(c.fromDate).format(fromFormat)}" + (before?.let { " · was ${rupees(it.monthlyAmount)}" } ?: ""), fontSize = 12.sp, color = Nutrice.Muted)
                     }
                 }
                 OutlinedButton(onClick = { editing = kind }) { Text("Change") }
             }
         }
-        Text("Spread over the days the shop was open.", fontSize = 12.sp, color = Nutrice.Muted)
+        Text("Spread evenly over every day of the month, open or not.", fontSize = 12.sp, color = Nutrice.Muted)
     }
     editing?.let { kind ->
         var amount by remember { mutableStateOf("") }
@@ -475,6 +509,16 @@ private val fromFormat = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLIS
 private val backupStamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
 private val backupShown = DateTimeFormatter.ofPattern("d MMM yyyy, h:mm a", Locale.ENGLISH)
 
+/** The file picker starts in Documents/NutriceBackup, where backups are saved, not in Downloads. */
+private class OpenBackup : ActivityResultContracts.OpenDocument() {
+    override fun createIntent(context: Context, input: Array<String>): Intent = super.createIntent(context, input).apply {
+        // Android 8 and 9 keep backups in the app's own folder, which the picker cannot open at
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            putExtra(DocumentsContract.EXTRA_INITIAL_URI, DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:${Environment.DIRECTORY_DOCUMENTS}/NutriceBackup"))
+        }
+    }
+}
+
 private fun BackupFile.whenMade(): String =
     runCatching { LocalDateTime.parse(name.removePrefix("nutrice-").removeSuffix(".zip"), backupStamp).format(backupShown) }.getOrDefault(name)
 
@@ -491,7 +535,7 @@ private fun BackupCard() {
     LaunchedEffect(Unit) { refresh() }
     val open = { uri: Uri -> { context.contentResolver.openInputStream(uri) ?: error("Cannot open the file") } }
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val picker = rememberLauncherForActivityResult(OpenBackup()) { uri ->
         if (uri != null) scope.launch {
             runCatching { app.backups.verify(open(uri), AppDatabase.VERSION) }
                 .onSuccess { restoreFrom = uri }
@@ -504,9 +548,9 @@ private fun BackupCard() {
         val latest = backups?.firstOrNull()
         Text(
             when {
-                backups == null -> "Checking backupsâ€¦"
+                backups == null -> "Checking backups…"
                 latest == null -> "No backup yet. One is made every time a day is closed."
-                else -> "Last backup ${latest.whenMade()} Â· ${backups!!.size} kept (newest 30)"
+                else -> "Last backup ${latest.whenMade()} · ${backups!!.size} kept (newest 30)"
             },
             fontSize = 14.sp,
         )

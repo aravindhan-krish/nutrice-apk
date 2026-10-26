@@ -87,8 +87,8 @@ class StockViewModel(private val stock: StockRepository) : ViewModel() {
         _message.value = runCatching { block() }.fold({ done }, { "Not saved: ${it.message}" })
     }
 
-    fun stockIn(row: StockRow, qty: Int, supplier: String, cost: Long?) =
-        act("Added $qty ${row.item.name}") { stock.stockIn(row.item.id, qty, supplier, cost) }
+    fun stockIn(row: StockRow, qty: Int, supplier: String) =
+        act("Added $qty ${row.item.name}") { stock.stockIn(row.item.id, qty, supplier) }
 
     fun adjust(row: StockRow, counted: Int) =
         act("${row.item.name} set to $counted") { stock.adjustTo(row.item.id, counted) }
@@ -181,7 +181,6 @@ private fun StockDialog(row: StockRow, vm: StockViewModel, onDone: () -> Unit) {
     var action by rememberSaveable { mutableStateOf(Action.IN) }
     var qty by rememberSaveable { mutableStateOf("") }
     var supplier by rememberSaveable { mutableStateOf("") }
-    var cost by rememberSaveable { mutableStateOf("") }
     val n = qty.toIntOrNull()
     val valid = when (action) {
         Action.COUNT -> n != null
@@ -196,10 +195,8 @@ private fun StockDialog(row: StockRow, vm: StockViewModel, onDone: () -> Unit) {
                 ChoicePills(Action.entries, action, { it.label }, { action = it; qty = "" })
                 NumberField(qty, { qty = it }, if (action == Action.COUNT) "Counted pieces" else "Pieces", Modifier.fillMaxWidth(), maxDigits = 4)
                 when (action) {
-                    Action.IN -> {
-                        OutlinedTextField(supplier, { supplier = it }, label = { Text("Supplier (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        NumberField(cost, { cost = it }, "Cost per piece ₹ (optional)", Modifier.fillMaxWidth(), maxDigits = 4)
-                    }
+                    // no cost field: profit uses the buying price of the flavour's price group
+                    Action.IN -> OutlinedTextField(supplier, { supplier = it }, label = { Text("Supplier (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Action.COUNT -> Text("Owner only. The difference is logged as an adjustment.", fontSize = 13.sp, color = Nutrice.Muted)
                 }
             }
@@ -208,7 +205,7 @@ private fun StockDialog(row: StockRow, vm: StockViewModel, onDone: () -> Unit) {
             Button(enabled = valid, onClick = {
                 val q = n ?: return@Button
                 when (action) {
-                    Action.IN -> { vm.stockIn(row, q, supplier, cost.toLongOrNull()); onDone() }
+                    Action.IN -> { vm.stockIn(row, q, supplier); onDone() }
                     Action.COUNT -> gate.run { vm.adjust(row, q); onDone() }
                 }
             }) { Text("Save") }

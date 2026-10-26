@@ -213,6 +213,9 @@ private fun BillDetail(state: BillsUi, vm: BillsViewModel, modifier: Modifier, o
     val bill = state.selected?.bill ?: return
     var askReason by rememberSaveable { mutableStateOf(false) }
     val gate = rememberOwnerGate()
+    val app = LocalContext.current.applicationContext as NutriceApp
+    // a closed day is locked, so offering Cancel would only end in an error after the reason is typed
+    val dayClosed = remember(bill.day) { app.days.observe(bill.day) }.collectAsStateWithLifecycle(null).value?.isClosed == true
     Surface(shape = RoundedCornerShape(24.dp), color = Color.White, border = BorderStroke(1.5.dp, Nutrice.Lilac), modifier = modifier.fillMaxHeight()) {
         Column {
             Column(Modifier.fillMaxWidth().background(Color(0xFFFBF4FD)).padding(20.dp)) {
@@ -239,7 +242,9 @@ private fun BillDetail(state: BillsUi, vm: BillsViewModel, modifier: Modifier, o
                 }
                 if (bill.cashAmt > 0) PaidLine("Cash", bill.cashAmt)
                 if (bill.gpayAmt > 0) PaidLine("GPay", bill.gpayAmt)
-                if (bill.status == BillStatus.PAID) {
+                if (bill.status == BillStatus.PAID && dayClosed) {
+                    Text("Day closed and locked: this bill can no longer be cancelled.", fontSize = 13.sp, color = Nutrice.Muted, modifier = Modifier.padding(top = 10.dp))
+                } else if (bill.status == BillStatus.PAID) {
                     OutlinedButton(
                         onClick = { gate.run { askReason = true } },
                         modifier = Modifier.fillMaxWidth().padding(top = 10.dp).height(52.dp),

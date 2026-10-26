@@ -71,6 +71,7 @@ import com.nutrice.pos.domain.rupees
 import com.nutrice.pos.domain.rupeesPaise
 import com.nutrice.pos.ui.NumberField
 import com.nutrice.pos.ui.ScreenFrame
+import com.nutrice.pos.ui.rememberOwnerGate
 import com.nutrice.pos.ui.theme.Nutrice
 import java.time.Instant
 import java.time.LocalDate
@@ -91,6 +92,7 @@ import kotlinx.coroutines.launch
 
 private val dayFormat = DateTimeFormatter.ofPattern("EEE, d MMM yyyy", Locale.ENGLISH)
 private val timeFormat = DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)
+private val closedOnFormat = DateTimeFormatter.ofPattern("d MMM 'at' h:mm a", Locale.ENGLISH)
 
 fun List<FixedCostEntity>.toCosts(): List<FixedCost> = map { FixedCost(FixedCostKind.valueOf(it.kind), it.monthlyAmount, LocalDate.parse(it.fromDate)) }
 
@@ -170,6 +172,17 @@ class DayCloseViewModel(private val app: NutriceApp) : ViewModel() {
         _message.value = runCatching { app.backups.backupNow() }
             .fold({ "Day closed, locked and backed up" }, { "Day closed and locked, but the backup failed: ${it.message}" })
     }
+
+    fun correctCount(counted: Long) = viewModelScope.launch {
+        val fixed = runCatching { app.days.correctCount(selected.value.toString(), counted) }
+        if (fixed.isFailure) {
+            _message.value = "Not saved: ${fixed.exceptionOrNull()?.message}"
+            return@launch
+        }
+        // the close-time backup still holds the wrong count
+        _message.value = runCatching { app.backups.backupNow() }
+            .fold({ "Count corrected to ${rupees(counted)} and backed up" }, { "Count corrected, but the backup failed: ${it.message}" })
+    }
 }
 
 /** Shown on Billing and Day close until today has a float. */
@@ -214,7 +227,8 @@ fun DayCloseScreen(modifier: Modifier = Modifier) {
             if (u != null) Text(u.day.format(dayFormat), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         }) {
             if (u == null) return@ScreenFrame
-            u.unclosed.forEach { d ->
+            // the day already on screen needs no banner of its own
+            u.unclosed.filter { it != u.day.toString() }.forEach { d ->
                 Surface(
                     onClick = { vm.select(LocalDate.parse(d)) },
                     color = Nutrice.Warning, shape = RoundedCornerShape(14.dp),
@@ -260,7 +274,11 @@ private fun DayBody(u: DayUi, isOwner: Boolean, vm: DayCloseViewModel) {
     val counted = notes.indices.sumOf { notes[it] * (counts[it].toLongOrNull() ?: 0) } + (counts[notes.size].toLongOrNull() ?: 0)
     val closedCounted = row.countedCash
     val difference = (closedCounted ?: counted) - u.expected
+    // nothing typed is a missed count, not an empty drawer: an empty drawer is counted as 0
+    val nothingCounted = counts.all { it.isEmpty() }
     var confirm by remember { mutableStateOf(false) }
+    var correcting by remember { mutableStateOf(false) }
+    val gate = rememberOwnerGate()
 
     val sales: @Composable (Modifier) -> Unit = { m ->
         Card(m) {
@@ -284,7 +302,7 @@ private fun DayBody(u: DayUi, isOwner: Boolean, vm: DayCloseViewModel) {
     }
     val drawer: @Composable (Modifier) -> Unit = { m ->
         Card(m) {
-            Text(if (row.isClosed) "Counted cash" else "Count the drawer", fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
+            Text(if (row.isClosed) "Drawer at close" else "Count the drawer", fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
             if (!row.isClosed) {
                 notes.forEachIndexed { i, note ->
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -306,32 +324,39 @@ private fun DayBody(u: DayUi, isOwner: Boolean, vm: DayCloseViewModel) {
             val bgAnimated by animateColorAsState(bg, enter(Motion.SCREEN), label = "drawerBg")
             val fgAnimated by animateColorAsState(fg, enter(Motion.SCREEN), label = "drawerFg")
             Text(text, Modifier.fillMaxWidth().background(bgAnimated, RoundedCornerShape(12.dp)).padding(12.dp), color = fgAnimated, fontWeight = FontWeight.Bold)
+            if (row.isClosed) {
+                TextButton(onClick = { gate.run { correcting = true } }) { Text("Correct the count (owner)", color = Nutrice.Purple) }
+            }
         }
     }
     val close: @Composable (Modifier) -> Unit = { m ->
         Column(m, verticalArrangement = Arrangement.spacedBy(16.dp)) {
             if (isOwner) {
-                Card(dark = true) {
+                Card(Modifier.fillMaxWidth(), dark = true) {
                     Text("Profit for the day", fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
                     Text(rupeesPaise(u.profitPaise), fontSize = 36.sp, fontWeight = FontWeight.ExtraBold, color = if (u.profitPaise < 0) Color(0xFFFF9DB8) else Nutrice.Mango)
                     Text("Shop share minus the day's rent and EB. Owner only.", fontSize = 12.sp, color = Nutrice.OnPlum)
                 }
             }
-            Card {
+            Card(Modifier.fillMaxWidth()) {
                 Text("Top flavours", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
                 if (u.items.isEmpty()) Text("No sales yet", color = Nutrice.Muted)
                 u.items.take(5).forEach { Line("${it.name} × ${it.pcs}", rupees(it.amount)) }
             }
             if (row.isClosed) {
-                val closedAt = Instant.ofEpochMilli(row.closedAt ?: 0).atZone(ZoneId.systemDefault()).format(timeFormat)
-                Text("Closed at $closedAt by ${row.closedBy}. This day is locked.", fontSize = 13.sp, color = Nutrice.Muted)
+                val at = Instant.ofEpochMilli(row.closedAt ?: 0).atZone(ZoneId.systemDefault())
+                // a day closed late says when, or it reads as closed that evening
+                val closedAt = if (at.toLocalDate() == u.day) "at ${at.format(timeFormat)}" else "on ${at.format(closedOnFormat)}"
+                Text("Closed $closedAt by ${row.closedBy}. This day is locked.", fontSize = 13.sp, color = Nutrice.Muted)
             }
             OutlinedButton(onClick = { shareZ(context, u, closedCounted ?: counted, difference) }, modifier = Modifier.fillMaxWidth().height(52.dp)) {
                 Text(if (row.isClosed) "Share Z-report" else "Share X-report", fontWeight = FontWeight.Bold)
             }
             if (!row.isClosed) {
+                if (nothingCounted) Text("Count the drawer first. Type 0 in Coins if it is empty.", fontSize = 13.sp, color = Nutrice.Muted)
                 Button(
                     onClick = { confirm = true },
+                    enabled = !nothingCounted,
                     modifier = Modifier.fillMaxWidth().height(64.dp),
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Nutrice.Mango, contentColor = Nutrice.Plum),
@@ -361,8 +386,32 @@ private fun DayBody(u: DayUi, isOwner: Boolean, vm: DayCloseViewModel) {
             onDismissRequest = { confirm = false },
             title = { SoftDialogMotion(); Text("Close ${u.day.format(dayFormat)}?") },
             text = { Text("Counted ${rupees(counted)} against ${rupees(u.expected)} expected. After closing, no bills, cancels or expenses can be added for this day.") },
-            confirmButton = { Button(onClick = { confirm = false; vm.close(counted) }) { Text("Close day") } },
+            confirmButton = {
+                // the button names the gap, so a missed bundle of notes is read before it is locked in
+                Button(onClick = { confirm = false; vm.close(counted) }) {
+                    Text(when {
+                        difference == 0L -> "Close day"
+                        difference < 0 -> "Close ${rupees(-difference)} short"
+                        else -> "Close ${rupees(difference)} over"
+                    })
+                }
+            },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text("Keep open") } },
+        )
+    }
+    if (correcting) {
+        var fixed by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { correcting = false },
+            title = { SoftDialogMotion(); Text("Correct the count") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Counted ${rupees(closedCounted ?: 0)} against ${rupees(u.expected)} expected. Sales and expenses stay locked.", fontSize = 14.sp)
+                    NumberField(fixed, { fixed = it }, "Counted cash ₹", Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = { Button(enabled = fixed.isNotEmpty(), onClick = { correcting = false; vm.correctCount(fixed.toLong()) }) { Text("Save count") } },
+            dismissButton = { TextButton(onClick = { correcting = false }) { Text("Cancel") } },
         )
     }
 }
@@ -370,7 +419,8 @@ private fun DayBody(u: DayUi, isOwner: Boolean, vm: DayCloseViewModel) {
 private fun shareZ(context: Context, u: DayUi, counted: Long, difference: Long) {
     val row = u.row ?: return
     val text = buildString {
-        appendLine("Nutrice Panagudi · ${if (row.isClosed) "Z" else "X"}-report")
+        val shop = (context.applicationContext as NutriceApp).settings.value?.get(SettingKey.SHOP_NAME)?.takeIf { it.isNotBlank() } ?: "Nutrice Panagudi"
+        appendLine("$shop · ${if (row.isClosed) "Z" else "X"}-report")
         appendLine(u.day.format(dayFormat))
         appendLine("Bills: ${u.bills}" + if (u.cancelled > 0) " (${u.cancelled} cancelled, ${rupees(u.cancelledAmount)})" else "")
         appendLine("Cash sales: ${rupees(u.cash)}")

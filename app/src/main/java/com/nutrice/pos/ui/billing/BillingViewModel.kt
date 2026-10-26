@@ -37,7 +37,8 @@ data class CartState(
     val total: Long get() = lines.sumOf { it.amount }
     val count: Int get() = lines.sumOf { it.qty }
     val payment: Payment? get() = Payment.of(method, total, splitGpay.toLongOrNull())
-    val canCharge: Boolean get() = lines.isNotEmpty() && payment != null && !saving
+    // a typed amount below the cash due blocks the bill, so the drawer is never short
+    val canCharge: Boolean get() = lines.isNotEmpty() && !saving && payment?.let { (received ?: it.cash) >= it.cash } == true
     fun qtyOf(itemId: Long): Int = lines.firstOrNull { it.itemId == itemId }?.qty ?: 0
 }
 

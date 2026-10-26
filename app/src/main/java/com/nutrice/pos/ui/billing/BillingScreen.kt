@@ -106,6 +106,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nutrice.pos.NutriceApp
 import com.nutrice.pos.data.ItemEntity
 import com.nutrice.pos.data.ItemWithStock
+import com.nutrice.pos.data.SettingKey
 import androidx.compose.ui.unit.Dp
 import com.nutrice.pos.domain.PayMethod
 import androidx.compose.foundation.Image
@@ -175,6 +176,8 @@ fun BillingScreen(modifier: Modifier = Modifier, onOpenStock: () -> Unit = {}) {
                 if (snackbar.showSnackbar(it, actionLabel = "Undo", withDismissAction = true) == SnackbarResult.ActionPerformed) vm.undoClear()
             } else {
                 haptic.performHapticFeedback(if (cart.savedOk) HapticFeedbackType.Confirm else HapticFeedbackType.Reject)
+                // the next customer starts on the full menu, not the last one's search
+                if (cart.savedOk) query = ""
                 snackbar.showSnackbar(it)
             }
             vm.dismissMessage()
@@ -184,6 +187,8 @@ fun BillingScreen(modifier: Modifier = Modifier, onOpenStock: () -> Unit = {}) {
 
     BoxWithConstraints(modifier.fillMaxSize()) {
         val wide = maxWidth >= 840.dp
+        // back on Home would close the app and drop an open bill; clear it with Undo instead, the next back exits
+        BackHandler(enabled = cart.lines.isNotEmpty() && !showCart) { vm.clear() }
         BackHandler(enabled = !wide && showCart) { showCart = false }
         val reduce = LocalReduceMotion.current
         val keyboard = LocalSoftwareKeyboardController.current
@@ -227,7 +232,8 @@ fun BillingScreen(modifier: Modifier = Modifier, onOpenStock: () -> Unit = {}) {
                     val groups = remember(menu) { menuGroups(menu.map { it.item }) }
                     val group = cart.category.takeIf { it in groups } ?: groups.firstOrNull().orEmpty()
                     val tabItems = remember(menu, inStockOnly) { (if (inStockOnly) menu.filter { it.stock > 0 } else menu).map { it.item } }
-                    CategoryTabs(group, groups, tabItems, vm::pickCategory)
+                    // a search covers every tab, so none shows as picked; tapping one ends the search
+                    CategoryTabs(if (query.isBlank()) group else "", groups, tabItems, { query = ""; vm.pickCategory(it) })
                     if (remember(menu) { menu.isNotEmpty() && menu.all { it.stock <= 0 } }) NoStockBanner(onOpenStock)
                     Crossfade(group, Modifier.weight(1f), animationSpec = enter(), label = "priceGroup") { category ->
                         // a search spans every category, so the tabs don't hide a match
@@ -269,7 +275,7 @@ fun BillingScreen(modifier: Modifier = Modifier, onOpenStock: () -> Unit = {}) {
                             shape = RoundedCornerShape(18.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = Nutrice.Mango, contentColor = Nutrice.Plum),
                         ) {
-                            Text("${cart.count} items", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            Text("${cart.count} ${if (cart.count == 1) "item" else "items"}", fontSize = 15.sp, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.weight(1f))
                             Text("${rupees(cart.total)} · View bill", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
                         }
@@ -362,8 +368,12 @@ internal fun CategoryTabs(current: String, groups: List<String>, items: List<Ite
                 border = BorderStroke(2.dp, if (selected) Nutrice.Plum else Nutrice.Line),
                 modifier = Modifier.pressScale(press).heightIn(min = 48.dp).semantics { role = Role.Tab; this.selected = selected },
             ) {
-                Row(Modifier.padding(start = 18.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(c, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Row(Modifier.padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // category over price: one long "Ice Cream · ₹25" line made the row scroll far on a phone
+                    Column {
+                        Text(c.substringBeforeLast(" · "), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, lineHeight = 14.sp)
+                        Text(c.substringAfterLast(" · "), fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 20.sp)
+                    }
                     // purple count pill; flips to lilac on the plum selected tab so it never disappears into it
                     val pill by animateColorAsState(if (selected) Nutrice.Lilac else Nutrice.Purple, enter(), label = "countPill")
                     val count = items.count { it.menuGroup() == c }
@@ -432,14 +442,16 @@ private fun FlavourTile(item: ItemWithStock, qty: Int, onAdd: () -> Unit, onRemo
 
 @Composable
 private fun CartPanel(cart: CartState, vm: BillingViewModel, menu: List<ItemWithStock>, modifier: Modifier, onBack: (() -> Unit)? = null) {
-    Column(modifier.background(Color.White).statusBarsPadding()) {
+    Column(modifier.background(Color.White)) {
+        // purple under the status bar like every header: its icons are white and vanished on the white bill
+        Spacer(Modifier.fillMaxWidth().background(Nutrice.Purple).statusBarsPadding())
         Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (onBack != null) IconButton(onClick = onBack) {
                 Icon(painterResource(R.drawable.ic_back), contentDescription = "Back to menu", tint = Nutrice.Purple)
             }
             Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
                 Text("Current bill", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = Nutrice.Ink)
-                Text("${cart.count} items", fontSize = 12.sp, color = Nutrice.Muted)
+                Text("${cart.count} ${if (cart.count == 1) "item" else "items"}", fontSize = 12.sp, color = Nutrice.Muted)
             }
             TextButton(onClick = vm::clear, enabled = cart.lines.isNotEmpty()) { Text("Clear", color = Nutrice.Muted) }
         }
@@ -488,7 +500,10 @@ private fun CartPanel(cart: CartState, vm: BillingViewModel, menu: List<ItemWith
             PaymentPicker(cart.method, vm::pickMethod)
             when (cart.method) {
                 PayMethod.CASH -> CashDetail(cart, vm)
-                PayMethod.GPAY -> Text("Show the shop's GPay QR and wait for the payment sound.", fontSize = 14.sp, color = Nutrice.Muted)
+                PayMethod.GPAY -> {
+                    val upi = (LocalContext.current.applicationContext as NutriceApp).settings.collectAsStateWithLifecycle().value?.get(SettingKey.UPI_ID)
+                    Text("Show the shop's GPay QR${upi?.takeIf { it.isNotBlank() }?.let { " or UPI ID $it" }.orEmpty()} and wait for the payment sound.", fontSize = 14.sp, color = Nutrice.Muted)
+                }
                 PayMethod.SPLIT -> SplitDetail(cart, vm)
             }
             Button(
@@ -537,7 +552,7 @@ private fun PaymentPicker(current: PayMethod, onPick: (PayMethod) -> Unit) {
         val gap = 6.dp
         val slot = (maxWidth - gap * (options.size - 1)) / options.size
         val x by animateDpAsState((slot + gap) * options.indexOf(current), enter(), label = "payHighlight")
-        Box(Modifier.offset(x = x).width(slot).height(48.dp).background(Nutrice.Purple, RoundedCornerShape(12.dp)))
+        Box(Modifier.offset { IntOffset(x.roundToPx(), 0) }.width(slot).height(48.dp).background(Nutrice.Purple, RoundedCornerShape(12.dp)))
         Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(gap)) {
             options.forEach { m ->
                 val selected = m == current
@@ -584,23 +599,27 @@ private fun CashDetail(cart: CartState, vm: BillingViewModel, total: Long = cart
     LaunchedEffect(cart.received) { if (cart.received == null) typed = "" }
     val short = cart.received != null && cart.received < total
     val received = cart.received?.takeIf { it >= total } ?: total
-    val options = listOf(total, roundUp(total, 100)).distinct()
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Received", fontSize = 13.sp, color = Nutrice.Muted, modifier = Modifier.width(64.dp))
+    // exact, then the notes customers usually hand over: next ₹50, next ₹100, ₹500
+    val options = listOf(total, roundUp(total, 50), roundUp(total, 100), roundUp(total, 500)).distinct()
+    // the picks get their own row: four of them beside the field left it too narrow to type in on a phone
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         options.forEachIndexed { i, v ->
             val selected = typed.isEmpty() && v == received
+            val label = if (i == 0) "Exact" else rupees(v)
             Surface(
                 onClick = { typed = ""; vm.setReceived(v) },
                 shape = RoundedCornerShape(12.dp),
                 color = if (selected) Nutrice.Lilac else Color.White,
                 border = BorderStroke(if (selected) 2.dp else 1.5.dp, if (selected) Nutrice.Purple else Nutrice.Line),
-                modifier = Modifier.weight(1f).height(44.dp).semantics { role = Role.RadioButton; this.selected = selected },
+                modifier = Modifier.weight(1f).height(44.dp).semantics { role = Role.RadioButton; this.selected = selected; contentDescription = "Received $label" },
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Text(if (i == 0) "Exact" else rupees(v), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Nutrice.Ink)
+                    Text(label, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Nutrice.Ink)
                 }
             }
         }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         OutlinedTextField(
             value = typed,
             onValueChange = { t ->
@@ -612,14 +631,14 @@ private fun CashDetail(cart: CartState, vm: BillingViewModel, total: Long = cart
             isError = short,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.weight(1.3f),
+            modifier = Modifier.weight(1f),
         )
+        Column(Modifier.weight(1f)) {
+            Text("Change to return", fontSize = 13.sp, color = Nutrice.Muted)
+            Text(rupees(received - total), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        }
     }
     if (short) Text("Given amount is less than the total", fontSize = 12.sp, color = Nutrice.Danger)
-    Row {
-        Text("Change to return", fontSize = 15.sp, color = Nutrice.Muted, modifier = Modifier.weight(1f))
-        Text(rupees(received - total), fontSize = 15.sp, fontWeight = FontWeight.Bold)
-    }
 }
 
 @Composable

@@ -65,7 +65,7 @@ suspend fun monthSheets(db: AppDatabase, month: YearMonth, today: LocalDate = Lo
 
     val items = Sheet(
         "Items sold",
-        listOf(listOf("Flavour", "Pieces", "Amount ₹")) + dayDao.observeItemSales(prefix).first().map { listOf(it.name, it.pcs, it.amount) },
+        listOf(listOf("Flavour", "Pieces", "Amount ₹", "Profit ₹")) + dayDao.observeItemSales(prefix).first().map { listOf(it.name, it.pcs, it.amount, paise(it.margin)) },
     )
 
     val expenseSheet = Sheet(
