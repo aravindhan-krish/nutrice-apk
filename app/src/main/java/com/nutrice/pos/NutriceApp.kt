@@ -61,7 +61,7 @@ class NutriceApp : Application() {
             .map { rows -> rows.associate { it.key to it.value } }
             .stateIn(scope, SharingStarted.Eagerly, null)
         scope.launch { db.seedMenuIfEmpty() }
-        scope.launch { prewarmImages(resources) }
+        scope.launch { prewarmImages(this@NutriceApp, db.itemDao().photos()) }
     }
 
     /** With no owner PIN set yet, the app is open and everyone acts as owner. */

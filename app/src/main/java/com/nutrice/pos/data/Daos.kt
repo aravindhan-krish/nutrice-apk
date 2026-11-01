@@ -34,6 +34,10 @@ interface ItemDao {
     @Query("SELECT * FROM item ORDER BY sort")
     fun observeAll(): Flow<List<ItemEntity>>
 
+    /** File names of the owner's uploaded item photos. */
+    @Query("SELECT photo FROM item WHERE photo IS NOT NULL")
+    suspend fun photos(): List<String>
+
     @Query("UPDATE item SET hidden = :hidden WHERE id = :id")
     suspend fun setHidden(id: Long, hidden: Boolean)
 
