@@ -79,15 +79,16 @@ import com.nutrice.pos.ui.theme.Motion
 import com.nutrice.pos.ui.theme.Nutrice
 import com.nutrice.pos.ui.theme.enter
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.snap
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 
 enum class Dest(val label: String, @param:DrawableRes val icon: Int, val ownerOnly: Boolean = false) {
@@ -270,24 +271,31 @@ fun ScreenFrame(
     }
 }
 
-/** Screens cross-fade with a small lift; nothing moves when Android "Remove animations" is on. */
+/**
+ * The new screen fades and lifts in on top of the old one, which stays opaque underneath until it is done:
+ * a cross-fade let the cream background flash through between screens. Nothing moves with "Remove animations" on.
+ */
 @Composable
 private fun AnimatedScreen(target: Dest?, modifier: Modifier, content: @Composable (Dest?) -> Unit) {
     val reduce = LocalReduceMotion.current
     AnimatedContent(
         targetState = target,
         modifier = modifier,
-        transitionSpec = {
-            if (reduce) {
-                EnterTransition.None togetherWith ExitTransition.None
-            } else {
-                // short and exit-first: the old screen stops composing sooner, so a tab tap feels instant
-                (fadeIn(tween(Motion.STANDARD, delayMillis = 40, easing = FastOutSlowInEasing)) + slideInVertically(tween(Motion.STANDARD, easing = FastOutSlowInEasing)) { it / 60 }) togetherWith
-                    fadeOut(tween(Motion.QUICK, easing = LinearOutSlowInEasing))
-            }
-        },
+        transitionSpec = { (EnterTransition.None togetherWith ExitTransition.KeepUntilTransitionsFinished).apply { targetContentZIndex = 1f } },
         label = "screen",
-    ) { d -> content(d) }
+    ) { d ->
+        val shown by transition.animateFloat({ if (reduce) snap() else tween(Motion.STANDARD, easing = FastOutSlowInEasing) }, label = "screenIn") {
+            if (it == EnterExitState.PreEnter) 0f else 1f
+        }
+        Box(
+            Modifier.fillMaxSize().graphicsLayer {
+                alpha = shown
+                translationY = (1 - shown) * 24.dp.toPx()
+                // fades each draw call instead of rendering the whole screen offscreen, which dropped frames on the phone's GPU
+                compositingStrategy = CompositingStrategy.ModulateAlpha
+            }.background(Nutrice.Cream),
+        ) { content(d) }
+    }
 }
 
 @Composable
