@@ -52,6 +52,10 @@ import com.nutrice.pos.ui.theme.Nutrice
 import com.nutrice.pos.ui.theme.rememberShake
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -81,17 +85,29 @@ private fun PinField(pin: String, onChange: (String) -> Unit, error: Boolean, on
     )
 }
 
+/** PBKDF2 is slow on purpose, so a PIN check runs off the main thread instead of freezing the tap that sent it. */
+private suspend fun checkPin(pin: String, stored: String?): Boolean = withContext(Dispatchers.Default) { Pin.verify(pin, stored) }
+
 /** Full-screen PIN entry shown at launch once an owner PIN exists. */
 @Composable
 fun LockScreen(settings: Map<String, String>, onUnlock: (Role) -> Unit) {
     var pin by rememberSaveable { mutableStateOf("") }
     var wrong by remember { mutableStateOf(false) }
     var wrongs by remember { mutableIntStateOf(0) }
-    val submit = {
-        when {
-            Pin.verify(pin, settings[SettingKey.OWNER_PIN]) -> onUnlock(Role.OWNER)
-            Pin.verify(pin, settings[SettingKey.STAFF_PIN]) -> onUnlock(Role.STAFF)
-            else -> { wrong = true; wrongs++; pin = "" }
+    var checking by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val submit: () -> Unit = {
+        if (!checking) {
+            checking = true
+            scope.launch {
+                val role = when {
+                    checkPin(pin, settings[SettingKey.OWNER_PIN]) -> Role.OWNER
+                    checkPin(pin, settings[SettingKey.STAFF_PIN]) -> Role.STAFF
+                    else -> null
+                }
+                checking = false
+                if (role != null) onUnlock(role) else { wrong = true; wrongs++; pin = "" }
+            }
         }
     }
     Box(Modifier.fillMaxSize().background(Nutrice.Plum).imePadding(), contentAlignment = Alignment.Center) {
@@ -105,7 +121,7 @@ fun LockScreen(settings: Map<String, String>, onUnlock: (Role) -> Unit) {
             if (wrong) Text("Wrong PIN", color = Color(0xFFFF9DB8), fontSize = 14.sp)
             Button(
                 onClick = submit,
-                enabled = Pin.isValid(pin),
+                enabled = Pin.isValid(pin) && !checking,
                 modifier = Modifier.width(240.dp).height(56.dp),
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Nutrice.Mango, contentColor = Nutrice.Plum),
@@ -124,18 +140,27 @@ fun rememberOwnerGate(): OwnerGate {
     val role by app.role.collectAsStateWithLifecycle()
     var pending by remember { mutableStateOf<(() -> Unit)?>(null) }
     val current = settings ?: emptyMap()
+    val scope = rememberCoroutineScope()
 
     pending?.let { action ->
         var pin by remember { mutableStateOf("") }
         var wrong by remember { mutableStateOf(false) }
         var wrongs by remember { mutableIntStateOf(0) }
-        val submit = {
-            if (Pin.verify(pin, current[SettingKey.OWNER_PIN])) {
-                // this one action only: the session stays staff, so the next owner action asks again
-                pending = null
-                action()
-            } else {
-                wrong = true; wrongs++; pin = ""
+        var checking by remember { mutableStateOf(false) }
+        val submit: () -> Unit = {
+            if (!checking) {
+                checking = true
+                scope.launch {
+                    val ok = checkPin(pin, current[SettingKey.OWNER_PIN])
+                    checking = false
+                    if (ok) {
+                        // this one action only: the session stays staff, so the next owner action asks again
+                        pending = null
+                        action()
+                    } else {
+                        wrong = true; wrongs++; pin = ""
+                    }
+                }
             }
         }
         AlertDialog(
@@ -148,7 +173,7 @@ fun rememberOwnerGate(): OwnerGate {
                 }
             },
             confirmButton = {
-                Button(onClick = submit, enabled = Pin.isValid(pin)) { Text("Continue") }
+                Button(onClick = submit, enabled = Pin.isValid(pin) && !checking) { Text("Continue") }
             },
             dismissButton = { TextButton(onClick = { pending = null }) { Text("Back") } },
         )

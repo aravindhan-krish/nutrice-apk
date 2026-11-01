@@ -132,8 +132,11 @@ class SettingsViewModel(private val app: NutriceApp) : ViewModel() {
         require(Pin.isValid(pin)) { "PIN must be 4 to 6 digits" }
         // the lock screen tries the owner PIN first, so a shared PIN would never sign anyone in as staff
         val other = if (key == SettingKey.OWNER_PIN) SettingKey.STAFF_PIN else SettingKey.OWNER_PIN
-        require(!Pin.verify(pin, db.settingsDao().get(other))) { "Owner and staff PINs must be different" }
-        db.settingsDao().put(key, Pin.hash(pin))
+        val stored = db.settingsDao().get(other)
+        // PBKDF2 is slow on purpose; on the main thread it froze the Save tap
+        val (clash, hashed) = withContext(Dispatchers.Default) { Pin.verify(pin, stored) to Pin.hash(pin) }
+        require(!clash) { "Owner and staff PINs must be different" }
+        db.settingsDao().put(key, hashed)
         // the owner who just set the first PIN stays signed in instead of being locked out
         if (key == SettingKey.OWNER_PIN) app.role.value = Role.OWNER
     }
