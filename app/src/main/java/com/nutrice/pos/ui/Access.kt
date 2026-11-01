@@ -153,7 +153,8 @@ fun rememberOwnerGate(): OwnerGate {
                 scope.launch {
                     val ok = checkPin(pin, current[SettingKey.OWNER_PIN])
                     checking = false
-                    if (ok) {
+                    // Back pressed while the PIN was checked means the owner action is no longer wanted
+                    if (ok && pending === action) {
                         // this one action only: the session stays staff, so the next owner action asks again
                         pending = null
                         action()
