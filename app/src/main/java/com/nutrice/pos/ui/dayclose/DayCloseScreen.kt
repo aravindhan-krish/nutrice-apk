@@ -153,7 +153,7 @@ class DayCloseViewModel(private val app: NutriceApp) : ViewModel() {
             YearMonth.from(u.day), u.day, listOf(DaySales(u.day, u.cash, u.gpay, u.bills, u.marginPaise)), costs.toCosts(), 0,
         ).days.last()
         u.copy(profitPaise = oneDay.profitPaise, unclosed = unclosed.map { it.day })
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    }.stateIn(viewModelScope, SharingStarted.Lazily, null)
 
     fun select(day: LocalDate) { selected.value = day }
     fun dismissMessage() { _message.value = null }

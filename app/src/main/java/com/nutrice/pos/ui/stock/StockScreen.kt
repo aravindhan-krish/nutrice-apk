@@ -77,7 +77,7 @@ import kotlinx.coroutines.launch
 
 // shortcut: "today" is fixed when the screen opens; reopen Stock after midnight to roll the day
 class StockViewModel(private val stock: StockRepository) : ViewModel() {
-    val rows: StateFlow<List<StockRow>> = stock.observeRows().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val rows: StateFlow<List<StockRow>> = stock.observeRows().stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
     private val _message = MutableStateFlow<String?>(null)
     val message = _message.asStateFlow()
 

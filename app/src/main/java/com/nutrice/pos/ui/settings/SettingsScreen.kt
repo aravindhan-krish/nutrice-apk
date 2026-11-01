@@ -117,8 +117,8 @@ import kotlinx.coroutines.launch
 
 class SettingsViewModel(private val app: NutriceApp) : ViewModel() {
     private val db: AppDatabase = app.db
-    val items: StateFlow<List<ItemEntity>> = db.itemDao().observeAll().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-    val fixedCosts: StateFlow<List<FixedCostEntity>> = db.settingsDao().observeFixedCosts().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val items: StateFlow<List<ItemEntity>> = db.itemDao().observeAll().stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+    val fixedCosts: StateFlow<List<FixedCostEntity>> = db.settingsDao().observeFixedCosts().stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
     private val _message = MutableStateFlow<String?>(null)
     val message = _message.asStateFlow()
 

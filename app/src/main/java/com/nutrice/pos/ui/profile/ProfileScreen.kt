@@ -62,13 +62,13 @@ class ProfileViewModel(app: NutriceApp) : ViewModel() {
             costs.toCosts(),
             expenses.groupBy { YearMonth.from(LocalDate.parse(it.day)) }.mapValues { (_, xs) -> xs.sumOf { it.amount } },
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    }.stateIn(viewModelScope, SharingStarted.Lazily, null)
 
     /** Pieces in the freezer and what they cost at buying price, in paise. */
     val stock: StateFlow<Pair<Int, Long>> = app.stock.observeRows().map { rows ->
         val left = rows.filter { it.stock > 0 }
         left.sumOf { it.stock } to left.sumOf { it.stock * costPaiseOf(it.item.category) }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0 to 0L)
+    }.stateIn(viewModelScope, SharingStarted.Lazily, 0 to 0L)
 }
 
 private val weekDayFormat = DateTimeFormatter.ofPattern("EEE d", Locale.ENGLISH)

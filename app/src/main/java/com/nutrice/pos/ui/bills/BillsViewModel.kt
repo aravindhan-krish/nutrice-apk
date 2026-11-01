@@ -57,7 +57,7 @@ class BillsViewModel(private val bills: BillRepository, private val today: () ->
             selected = all.firstOrNull { it.bill.id == c.selectedId },
             lines = ls,
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    }.stateIn(viewModelScope, SharingStarted.Lazily, null)
 
     fun shiftDay(days: Long) = controls.update { it.copy(day = it.day.plusDays(days), selectedId = null) }
     fun setDay(day: LocalDate) = controls.update { it.copy(day = day, selectedId = null) }

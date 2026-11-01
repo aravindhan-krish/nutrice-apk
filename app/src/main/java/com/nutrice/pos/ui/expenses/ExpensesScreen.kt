@@ -91,13 +91,13 @@ class ExpensesViewModel(private val repo: ExpenseRepository, days: DayRepository
     val month = _month.asStateFlow()
     val rows: StateFlow<List<ExpenseEntity>> = _month
         .flatMapLatest { repo.observeMonth(it.toString()) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
     // shortcut: "today" is fixed when the screen opens, like Stock; reopen Expenses after midnight
     private val today = days.today()
     /** Cash today's drawer should hold; null until the day is opened. */
     val drawer: StateFlow<Long?> = combine(days.observe(today), days.observeSales(today), days.observeCashExpenses(today)) { row, sales, spent ->
         row?.let { expectedCash(it.openingCash, sales.firstOrNull()?.cash ?: 0, spent) }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    }.stateIn(viewModelScope, SharingStarted.Lazily, null)
     private val _message = MutableStateFlow<String?>(null)
     val message = _message.asStateFlow()
 

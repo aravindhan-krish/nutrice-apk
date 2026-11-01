@@ -62,7 +62,7 @@ class BillingViewModel(
 ) : ViewModel() {
 
     val menu: StateFlow<List<ItemWithStock>> =
-        items.observeVisible().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        items.observeVisible().stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
     // Android may kill the app in the background (the cashier checking GPay for the payment); the open cart comes back with it
     private val _cart = MutableStateFlow(restore(saved.get<CartState>(CART)))

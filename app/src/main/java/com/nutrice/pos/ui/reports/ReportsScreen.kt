@@ -115,7 +115,7 @@ class ReportsViewModel(app: NutriceApp) : ViewModel() {
             m, LocalDate.now(), rows.map { DaySales(LocalDate.parse(it.day), it.cash, it.gpay, it.bills, it.margin) }, costs.toCosts(), spent,
         )
         ReportsUi(report(month, sales, expenses.sumOf { it.amount }), report(month.minusMonths(1), salesBefore, 0), top, expenses)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    }.stateIn(viewModelScope, SharingStarted.Lazily, null)
 
     fun shiftMonth(by: Long) = _month.update { it.plusMonths(by) }
     fun setMonth(day: LocalDate) { _month.value = YearMonth.from(day) }
