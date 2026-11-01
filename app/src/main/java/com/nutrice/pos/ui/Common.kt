@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -118,8 +119,9 @@ fun StatCard(label: String, value: String, modifier: Modifier = Modifier, dark: 
         modifier = modifier,
     ) {
         Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
-            Text(label, fontSize = 13.sp, color = if (dark) Nutrice.OnPlum else Nutrice.Muted)
-            Text(value, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = if (dark) Nutrice.Mango else Nutrice.Ink, maxLines = 1)
+            Text(label, color = if (dark) Nutrice.OnPlum else Nutrice.Muted, maxLines = 1, autoSize = TextAutoSize.StepBased(minFontSize = 6.sp, maxFontSize = 13.sp))
+            // shrinks to fit instead of cutting digits off an amount in a narrow card
+            Text(value, fontWeight = FontWeight.ExtraBold, color = if (dark) Nutrice.Mango else Nutrice.Ink, maxLines = 1, autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 28.sp))
             if (note != null) Text(note, fontSize = 12.sp, color = if (dark) Nutrice.OnPlum else Nutrice.Muted)
         }
     }

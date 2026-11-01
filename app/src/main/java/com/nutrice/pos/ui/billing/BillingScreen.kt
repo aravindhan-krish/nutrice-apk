@@ -62,6 +62,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.ui.text.style.Hyphens
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.SnackbarResult
@@ -420,7 +424,12 @@ private fun FlavourTile(item: ItemWithStock, qty: Int, onAdd: () -> Unit, onRemo
                     )
                     else Box(Modifier.size(38.dp).background(Color(item.item.color), CircleShape))
                     Column {
-                        Text(item.item.name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, lineHeight = 18.sp, color = Nutrice.Ink)
+                        // a long word next to the photo split as "Butterscot / ch"; it hyphenates, and shrinks before it is cut off
+                        Text(
+                            item.item.name, fontWeight = FontWeight.SemiBold, maxLines = 2, lineHeight = 18.sp, color = Nutrice.Ink,
+                            style = LocalTextStyle.current.copy(hyphens = Hyphens.Auto, lineBreak = LineBreak.Paragraph),
+                            autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = 15.sp),
+                        )
                         Text(rupees(item.item.price), fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = Nutrice.Purple)
                     }
                 }
@@ -446,7 +455,8 @@ private fun CartPanel(cart: CartState, vm: BillingViewModel, menu: List<ItemWith
     Column(modifier.background(Color.White)) {
         // purple under the status bar like every header: its icons are white and vanished on the white bill
         Spacer(Modifier.fillMaxWidth().background(Nutrice.Purple).statusBarsPadding())
-        Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        // grows with large font sizes, which clipped the item count under the title
+        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (onBack != null) IconButton(onClick = onBack) {
                 Icon(painterResource(R.drawable.ic_back), contentDescription = "Back to menu", tint = Nutrice.Purple)
             }

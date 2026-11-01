@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -170,8 +171,9 @@ private fun SummaryCard(label: String, value: String, dark: Boolean, modifier: M
         modifier = modifier,
     ) {
         Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
-            Text(label, fontSize = 13.sp, color = if (dark) Nutrice.OnPlum else Nutrice.Muted)
-            Text(value, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = if (dark) Nutrice.Mango else Nutrice.Ink, maxLines = 1)
+            Text(label, color = if (dark) Nutrice.OnPlum else Nutrice.Muted, maxLines = 1, autoSize = TextAutoSize.StepBased(minFontSize = 6.sp, maxFontSize = 13.sp))
+            // shrinks to fit: three cards across a phone cut ₹1,325 to "₹1,32"
+            Text(value, fontWeight = FontWeight.ExtraBold, color = if (dark) Nutrice.Mango else Nutrice.Ink, maxLines = 1, autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 28.sp))
         }
     }
 }

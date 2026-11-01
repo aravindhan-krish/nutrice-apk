@@ -55,6 +55,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nutrice.pos.R
@@ -205,7 +206,8 @@ private fun NavItem(label: String, @DrawableRes icon: Int, selected: Boolean, mo
     ) {
         Icon(painterResource(icon), contentDescription = null, tint = color)
         Spacer(Modifier.height(6.dp))
-        Text(label, color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        // shrinks instead of wrapping: at large font sizes "Day close" broke onto a second line
+        Text(label, color = color, fontWeight = FontWeight.SemiBold, maxLines = 1, autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 12.sp))
     }
 }
 
@@ -251,7 +253,7 @@ fun ScreenFrame(
                     Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             title, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.2.sp,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 8.dp),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 8.dp, end = 8.dp),
                         )
                         actions()
                     }
