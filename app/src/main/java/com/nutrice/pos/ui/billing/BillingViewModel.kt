@@ -1,6 +1,7 @@
 package com.nutrice.pos.ui.billing
 
 import com.nutrice.pos.domain.costPaiseOf
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nutrice.pos.data.BillRepository
@@ -14,6 +15,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -33,7 +36,7 @@ data class CartState(
     val savedOk: Boolean = false,
     /** Lines wiped by the last Clear, so the snackbar can put them back. */
     val undoLines: List<CartLine>? = null,
-) {
+) : java.io.Serializable {
     val total: Long get() = lines.sumOf { it.amount }
     val count: Int get() = lines.sumOf { it.qty }
     val payment: Payment? get() = Payment.of(method, total, splitGpay.toLongOrNull())
@@ -42,13 +45,32 @@ data class CartState(
     fun qtyOf(itemId: Long): Int = lines.firstOrNull { it.itemId == itemId }?.qty ?: 0
 }
 
-class BillingViewModel(items: ItemDao, private val bills: BillRepository, private val staff: () -> String) : ViewModel() {
+private const val CART = "cart"
+
+/** A cart caught mid-save may already be a bill in the database, so it is dropped instead of risking a second charge. */
+private fun restore(s: CartState?): CartState = when {
+    s == null -> CartState()
+    s.saving -> CartState(category = s.category)
+    else -> s.copy(message = null, savedOk = false, undoLines = null)
+}
+
+class BillingViewModel(
+    items: ItemDao,
+    private val bills: BillRepository,
+    saved: SavedStateHandle = SavedStateHandle(),
+    private val staff: () -> String,
+) : ViewModel() {
 
     val menu: StateFlow<List<ItemWithStock>> =
         items.observeVisible().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    private val _cart = MutableStateFlow(CartState())
+    // Android may kill the app in the background (the cashier checking GPay for the payment); the open cart comes back with it
+    private val _cart = MutableStateFlow(restore(saved.get<CartState>(CART)))
     val cart: StateFlow<CartState> = _cart.asStateFlow()
+
+    init {
+        _cart.onEach { saved[CART] = it }.launchIn(viewModelScope)
+    }
 
     fun pickCategory(c: String) = _cart.update { it.copy(category = c) }
 

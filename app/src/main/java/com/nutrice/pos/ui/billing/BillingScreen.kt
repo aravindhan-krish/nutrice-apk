@@ -102,6 +102,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nutrice.pos.NutriceApp
 import com.nutrice.pos.data.ItemEntity
@@ -131,7 +132,7 @@ fun BillingScreen(modifier: Modifier = Modifier, onOpenStock: () -> Unit = {}) {
         onDispose { view.keepScreenOn = false }
     }
     val app = LocalContext.current.applicationContext as NutriceApp
-    val vm: BillingViewModel = viewModel { BillingViewModel(app.db.itemDao(), app.bills, app::signedInLabel) }
+    val vm: BillingViewModel = viewModel { BillingViewModel(app.db.itemDao(), app.bills, createSavedStateHandle(), app::signedInLabel) }
     // shortcut: "today" is fixed while Billing stays open; it rolls over when the screen is reopened
     val today = remember { app.days.today() }
     val dayLoad by remember(today) { app.days.observe(today).map { DayLoad(it) } }.collectAsStateWithLifecycle(initialValue = null)

@@ -11,8 +11,8 @@ private val inr = NumberFormat.getIntegerInstance(Locale.forLanguageTag("en-IN")
 /** Whole rupees as "₹1,234". */
 fun rupees(amount: Long): String = (if (amount < 0) "−₹" else "₹") + inr.format(kotlin.math.abs(amount))
 
-/** [costPaise] is the buying price per piece, saved on the bill for profit. */
-data class CartLine(val itemId: Long, val name: String, val unitPrice: Long, val qty: Int, val costPaise: Long = 0) {
+/** [costPaise] is the buying price per piece, saved on the bill for profit. Serializable so an unsaved cart outlives the process. */
+data class CartLine(val itemId: Long, val name: String, val unitPrice: Long, val qty: Int, val costPaise: Long = 0) : java.io.Serializable {
     val amount: Long get() = unitPrice * qty
 }
 
