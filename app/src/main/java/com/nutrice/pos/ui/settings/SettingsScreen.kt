@@ -118,6 +118,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
+import com.nutrice.pos.domain.Pin
+import com.nutrice.pos.ui.PinField
 
 data class RestoreNotice(val success: Boolean, val message: String)
 
@@ -212,6 +214,14 @@ class SettingsViewModel(private val app: NutriceApp) : ViewModel() {
             _saving.value = false
         }
     }
+
+    fun setOwnerPin(pin: String) = act("Owner PIN saved", "ownerPin") {
+        require(Pin.isValid(pin)) { "PIN must be 4 to 6 digits" }
+        // PBKDF2 is slow on purpose; on the main thread it froze the Save tap
+        db.settingsDao().put(SettingKey.OWNER_PIN, withContext(Dispatchers.Default) { Pin.hash(pin) })
+    }
+
+    fun removeOwnerPin() = act("Owner PIN removed: every action is open", "ownerPin") { db.settingsDao().remove(SettingKey.OWNER_PIN) }
 
     fun setText(key: String, value: String, label: String) = act("$label saved") { db.settingsDao().put(key, value.trim()) }
 
@@ -666,10 +676,52 @@ private fun PhotoPicker(
 
 @Composable
 private fun OtherSections(s: Map<String, String>, costs: List<FixedCostEntity>, vm: SettingsViewModel) {
+    OwnerPinCard(s[SettingKey.OWNER_PIN] != null, vm)
     TextSetting("Shop and bill header", "Shop name", s[SettingKey.SHOP_NAME] ?: "Nutrice Panagudi") { vm.setText(SettingKey.SHOP_NAME, it, "Shop name") }
     TextSetting(null, "GPay UPI ID", s[SettingKey.UPI_ID].orEmpty()) { vm.setText(SettingKey.UPI_ID, it, "UPI ID") }
     FixedCosts(costs, vm)
     BackupCard(vm)
+}
+
+/** Settings is behind the owner PIN already, so changing or removing it needs no second check here. */
+@Composable
+private fun OwnerPinCard(isSet: Boolean, vm: SettingsViewModel) {
+    var editing by rememberSaveable { mutableStateOf(false) }
+    val saving by vm.saving.collectAsStateWithLifecycle()
+    val error by vm.error.collectAsStateWithLifecycle()
+    val completed by vm.completed.collectAsStateWithLifecycle()
+    LaunchedEffect(completed) { if (completed == "ownerPin") { editing = false; vm.dismissCompleted() } }
+    Card {
+        Title("Owner PIN")
+        Text(
+            if (isSet) "Asked before cancelling bills, counting or removing stock, deleting expenses, correcting the drawer count, and opening Overview, Menu and Settings."
+            else "No owner PIN yet: anyone at the counter can cancel bills and change prices. Set one to protect them.",
+            fontSize = 13.sp, color = if (isSet) Nutrice.Muted else Nutrice.Danger,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(onClick = { vm.beginEdit(); editing = true }, enabled = !saving) { Text(if (isSet) "Change PIN" else "Set PIN") }
+            if (isSet) OutlinedButton(onClick = vm::removeOwnerPin, enabled = !saving) { Text("Remove") }
+        }
+    }
+    if (editing) {
+        var pin by rememberSaveable { mutableStateOf("") }
+        var again by rememberSaveable { mutableStateOf("") }
+        val ok = Pin.isValid(pin) && pin == again && !saving
+        AlertDialog(
+            onDismissRequest = { if (!saving) editing = false },
+            title = { SoftDialogMotion(); Text(if (isSet) "New owner PIN" else "Set owner PIN") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PinField(pin, { pin = it }, "New PIN (4–6 digits)")
+                    PinField(again, { again = it }, "Type it again", onDone = { if (ok) vm.setOwnerPin(pin) })
+                    if (again.isNotEmpty() && pin != again) Text("PINs do not match", color = Nutrice.Danger, fontSize = 13.sp)
+                    error?.let { Text(it, color = Nutrice.Danger, fontSize = 13.sp) }
+                }
+            },
+            confirmButton = { Button(enabled = ok, onClick = { vm.setOwnerPin(pin) }) { Text(if (saving) "Saving…" else "Save PIN") } },
+            dismissButton = { TextButton(onClick = { editing = false }, enabled = !saving) { Text("Cancel") } },
+        )
+    }
 }
 
 @Composable

@@ -1,5 +1,6 @@
 package com.nutrice.pos.ui.bills
 
+import com.nutrice.pos.ui.rememberOwnerGate
 import com.nutrice.pos.ui.SoftDialogMotion
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -242,6 +243,7 @@ private fun PayChip(bill: BillEntity) {
 
 @Composable
 private fun BillDetail(state: BillsUi, vm: BillsViewModel, modifier: Modifier, onBack: (() -> Unit)?) {
+    val gate = rememberOwnerGate()
     val bill = state.selected?.bill ?: return
     var askReason by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(bill.id, bill.status) { if (bill.status == BillStatus.CANCELLED) askReason = false }
@@ -279,7 +281,7 @@ private fun BillDetail(state: BillsUi, vm: BillsViewModel, modifier: Modifier, o
                     Text("Day closed and locked: this bill can no longer be cancelled.", fontSize = 13.sp, color = Nutrice.Muted, modifier = Modifier.padding(top = 10.dp))
                 } else if (bill.status == BillStatus.PAID) {
                     OutlinedButton(
-                        onClick = { vm.beginCancel(); askReason = true },
+                        onClick = { gate.run { vm.beginCancel(); askReason = true } },
                         modifier = Modifier.fillMaxWidth().padding(top = 10.dp).heightIn(min = 52.dp),
                         shape = RoundedCornerShape(14.dp),
                         border = BorderStroke(1.dp, Nutrice.Danger),

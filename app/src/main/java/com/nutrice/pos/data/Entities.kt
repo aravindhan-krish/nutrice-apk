@@ -90,7 +90,11 @@ object MoveType {
 }
 
 /** Stock ledger. Current stock of an item = sum of its qty. Rows are never deleted. */
-@Entity(tableName = "stock_move", indices = [Index(value = ["item_id"]), Index(value = ["day"])])
+// stock is SUM(qty) over every row ever written; these indexes hold qty, so the sums never read the table itself
+@Entity(
+    tableName = "stock_move",
+    indices = [Index(value = ["item_id", "qty"]), Index(value = ["item_id", "day", "type", "qty"]), Index(value = ["day"])],
+)
 data class StockMoveEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     @ColumnInfo(name = "item_id") val itemId: Long,
@@ -150,6 +154,8 @@ data class SettingEntity(
 object SettingKey {
     const val SHOP_NAME = "shop_name"
     const val UPI_ID = "upi_id"
+    /** Hash of the owner PIN; null = no PIN, every action is open. Same key as older builds, so a saved PIN keeps working. */
+    const val OWNER_PIN = "owner_pin"
 
     fun menuMargin(type: String, price: Long) = "menu_margin:$price:$type"
     fun itemMargin(id: Long) = "item_margin:$id"

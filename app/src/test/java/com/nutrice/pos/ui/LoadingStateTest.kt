@@ -32,7 +32,7 @@ import org.robolectric.annotation.Config
 class LoadingStateTest {
     private val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), AppDatabase::class.java)
         .allowMainThreadQueries().build()
-    private val stock = StockViewModel(StockRepository(db))
+    private val stock = StockViewModel(StockRepository(db), DayRepository(db)::today)
     private val expenses = ExpensesViewModel(ExpenseRepository(db), DayRepository(db))
     private val collection = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
 

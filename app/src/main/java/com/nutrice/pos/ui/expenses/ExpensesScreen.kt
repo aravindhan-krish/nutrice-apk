@@ -1,5 +1,7 @@
 ﻿package com.nutrice.pos.ui.expenses
 
+import androidx.lifecycle.compose.LifecycleStartEffect
+import com.nutrice.pos.ui.rememberOwnerGate
 import com.nutrice.pos.ui.SoftDialogMotion
 import androidx.compose.animation.core.animateFloatAsState
 import com.nutrice.pos.ui.theme.Motion
@@ -93,7 +95,7 @@ fun List<ExpenseEntity>.byCategory(): List<Pair<ExpenseCategory, Long>> =
         .sortedByDescending { it.second }
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class ExpensesViewModel(private val repo: ExpenseRepository, days: DayRepository) : ViewModel() {
+class ExpensesViewModel(private val repo: ExpenseRepository, private val days: DayRepository) : ViewModel() {
     private val _month = MutableStateFlow(YearMonth.now())
     val month = _month.asStateFlow()
     val rows: StateFlow<List<ExpenseEntity>?> = _month
@@ -101,9 +103,17 @@ class ExpensesViewModel(private val repo: ExpenseRepository, days: DayRepository
             repo.observeMonth(month.toString()).map<List<ExpenseEntity>, List<ExpenseEntity>?> { it }.onStart { emit(null) }
         }
         .stateIn(viewModelScope, SharingStarted.Lazily, null)
-    // shortcut: "today" is fixed when the screen opens, like Stock; reopen Expenses after midnight
-    private val today = days.today()
-    val closed = days.observe(today).map { it?.isClosed ?: false }
+    // the screen stays alive across tabs and nights, so the date is read again each time it is shown
+    private val today = MutableStateFlow(days.today())
+    fun refreshToday() {
+        val now = days.today()
+        val old = today.value
+        if (now == old) return
+        today.value = now
+        // a new month: move on only if the owner was looking at the month that just ended
+        if (_month.value == YearMonth.from(LocalDate.parse(old))) _month.value = YearMonth.from(LocalDate.parse(now))
+    }
+    val closed = today.flatMapLatest(days::observe).map { it?.isClosed ?: false }
         .stateIn(viewModelScope, SharingStarted.Lazily, false)
     private val _message = MutableStateFlow<String?>(null)
     val message = _message.asStateFlow()
@@ -143,8 +153,10 @@ private val dayFormat = DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH
 
 @Composable
 fun ExpensesScreen(modifier: Modifier = Modifier) {
+    val gate = rememberOwnerGate()
     val app = LocalContext.current.applicationContext as NutriceApp
     val vm: ExpensesViewModel = viewModel { ExpensesViewModel(app.expenses, app.days) }
+    LifecycleStartEffect(vm) { vm.refreshToday(); onStopOrDispose {} }
     val month by vm.month.collectAsStateWithLifecycle()
     val loadedRows by vm.rows.collectAsStateWithLifecycle()
     val rows = loadedRows.orEmpty()
@@ -264,7 +276,7 @@ fun ExpensesScreen(modifier: Modifier = Modifier) {
             },
             confirmButton = {
                 Button(enabled = !saving, onClick = {
-                    if (confirmDelete) vm.delete(e) else confirmDelete = true
+                    if (confirmDelete) gate.run { vm.delete(e) } else confirmDelete = true
                 }, colors = ButtonDefaults.buttonColors(containerColor = Nutrice.Danger)) { ActionLabel(if (saving) "Deleting…" else if (confirmDelete) "Delete expense" else "Delete…", saving) }
             },
             dismissButton = { TextButton(enabled = !saving, onClick = { removing = null }) { Text("Close") } },

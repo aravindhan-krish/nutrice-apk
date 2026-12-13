@@ -1,5 +1,7 @@
 ﻿package com.nutrice.pos.ui.dayclose
 
+import androidx.lifecycle.compose.LifecycleStartEffect
+import com.nutrice.pos.ui.rememberOwnerGate
 import com.nutrice.pos.ui.SoftDialogMotion
 import androidx.compose.animation.animateColorAsState
 import com.nutrice.pos.ui.theme.Motion
@@ -116,8 +118,17 @@ data class DayUi(
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class DayCloseViewModel(private val app: NutriceApp) : ViewModel() {
-    private val today = LocalDate.parse(app.days.today())
-    private val selected = MutableStateFlow(today)
+    // the screen stays alive across tabs and nights, so the date is read again each time it is shown
+    private val today = MutableStateFlow(LocalDate.parse(app.days.today()))
+    private val selected = MutableStateFlow(today.value)
+    fun refreshToday() {
+        val now = LocalDate.parse(app.days.today())
+        val old = today.value
+        if (now == old) return
+        today.value = now
+        // yesterday stays on screen if it was picked on purpose; otherwise the new day takes over
+        if (selected.value == old) selected.value = now
+    }
     private val _message = MutableStateFlow<String?>(null)
     val message = _message.asStateFlow()
     private val _saving = MutableStateFlow(false)
@@ -139,7 +150,7 @@ class DayCloseViewModel(private val app: NutriceApp) : ViewModel() {
         val cancelled = bills.filter { it.bill.status == BillStatus.CANCELLED }
         // a closed day shows its frozen Z numbers, an open one the live X numbers
         DayUi(
-            day = selected.value, isToday = selected.value == today, row = row,
+            day = selected.value, isToday = selected.value == today.value, row = row,
             cash = row?.cashSales ?: s?.cash ?: 0, gpay = row?.gpaySales ?: s?.gpay ?: 0, bills = row?.bills ?: s?.bills ?: 0,
             cancelled = cancelled.size, cancelledAmount = cancelled.sumOf { it.bill.total },
             cashExpenses = row?.cashExpenses ?: 0, items = items, marginPaise = s?.margin ?: 0, profitPaise = 0, unclosed = emptyList(),
@@ -150,7 +161,7 @@ class DayCloseViewModel(private val app: NutriceApp) : ViewModel() {
         base,
         app.db.settingsDao().observeFixedCosts(),
         app.settings,
-        app.days.observeUnclosedBefore(today.toString()),
+        today.flatMapLatest { app.days.observeUnclosedBefore(it.toString()) },
     ) { u, costs, settings, unclosed ->
         val oneDay = ReportCalculator.month(
             YearMonth.from(u.day), u.day, listOf(DaySales(u.day, u.cash, u.gpay, u.bills, u.marginPaise)), costs.toCosts(), 0,
@@ -229,6 +240,7 @@ private val notes = listOf(500L, 200L, 100L, 50L, 20L, 10L)
 fun DayCloseScreen(modifier: Modifier = Modifier) {
     val app = LocalContext.current.applicationContext as NutriceApp
     val vm: DayCloseViewModel = viewModel { DayCloseViewModel(app) }
+    LifecycleStartEffect(vm) { vm.refreshToday(); onStopOrDispose {} }
     val ui by vm.ui.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
     val saving by vm.saving.collectAsStateWithLifecycle()
@@ -281,6 +293,7 @@ private fun Line(label: String, value: String, bold: Boolean = false, dark: Bool
 
 @Composable
 private fun DayBody(u: DayUi, vm: DayCloseViewModel) {
+    val gate = rememberOwnerGate()
     val row = u.row ?: return
     val context = LocalContext.current
     var counts by rememberSaveable(u.day.toString()) { mutableStateOf(List(notes.size + 1) { "" }) }
@@ -341,7 +354,7 @@ private fun DayBody(u: DayUi, vm: DayCloseViewModel) {
             val fgAnimated by animateColorAsState(fg, enter(Motion.SCREEN), label = "drawerFg")
             Text(text, Modifier.fillMaxWidth().background(bgAnimated, RoundedCornerShape(12.dp)).padding(12.dp), color = fgAnimated, fontWeight = FontWeight.Bold)
             if (row.isClosed) {
-                TextButton(enabled = !saving, onClick = { vm.beginEdit(); correcting = true }) { Text("Correct the count", color = Nutrice.PurpleDeep) }
+                TextButton(enabled = !saving, onClick = { gate.run { vm.beginEdit(); correcting = true } }) { Text("Correct the count", color = Nutrice.PurpleDeep) }
             }
         }
     }

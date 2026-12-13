@@ -13,7 +13,7 @@ class StockRepository(
 ) {
     private val dao = db.stockDao()
 
-    fun observeRows() = dao.observeRows(now().toLocalDate().toString())
+    fun observeRows(day: String = now().toLocalDate().toString()) = dao.observeRows(day)
 
     suspend fun stockIn(itemId: Long, qty: Int, supplier: String?) {
         require(qty > 0) { "Quantity must be more than 0" }

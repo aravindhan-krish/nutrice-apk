@@ -16,17 +16,18 @@ import com.nutrice.pos.domain.MenuSeed
     version = AppDatabase.VERSION,
     exportSchema = true,
     // v2: expense, fixed_cost, setting tables and stock_move.unit_cost; v3: business_day; v4: bill_line.unit_cost_paise;
-    // v5: item.type and item.photo; v6: idempotent checkout identity. Existing data is kept.
+    // v5: item.type and item.photo; v6: idempotent checkout identity; v7: covering indexes for stock sums. Existing data is kept.
     autoMigrations = [
         AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3),
         AutoMigration(from = 3, to = 4, spec = AppDatabase.BackfillCost::class),
         AutoMigration(from = 4, to = 5, spec = AppDatabase.BackfillType::class),
         AutoMigration(from = 5, to = 6),
+        AutoMigration(from = 6, to = 7),
     ],
 )
 abstract class AppDatabase : RoomDatabase() {
     companion object {
-        const val VERSION = 6
+        const val VERSION = 7
     }
 
     /** Kulfi rate items become type Kulfi; everything else keeps the Ice Cream default. */

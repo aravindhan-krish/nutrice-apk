@@ -108,15 +108,15 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 
-enum class Dest(val label: String, @param:DrawableRes val icon: Int) {
+enum class Dest(val label: String, @param:DrawableRes val icon: Int, val ownerOnly: Boolean = false) {
     Billing("Sell", R.drawable.ic_nav_billing),
     Bills("Bills", R.drawable.ic_nav_bills),
     Stock("Stock", R.drawable.ic_nav_stock),
     Expenses("Expenses", R.drawable.ic_nav_expenses),
     DayClose("Day", R.drawable.ic_nav_dayclose),
-    Reports("Overview", R.drawable.ic_nav_profile),
-    Menu("Menu", R.drawable.ic_nav_menu),
-    Settings("Settings", R.drawable.ic_nav_settings),
+    Reports("Overview", R.drawable.ic_nav_profile, ownerOnly = true),
+    Menu("Menu", R.drawable.ic_nav_menu, ownerOnly = true),
+    Settings("Settings", R.drawable.ic_nav_settings, ownerOnly = true),
 }
 
 private val phoneTabs = listOf(Dest.Billing, Dest.Bills, Dest.Stock, Dest.DayClose)
@@ -141,7 +141,8 @@ fun AppShell() {
     var showMore by rememberSaveable { mutableStateOf(false) }
     var savedBillId by rememberSaveable { mutableStateOf<Long?>(null) }
     var savedBillDay by rememberSaveable { mutableStateOf<String?>(null) }
-    val open: (Dest) -> Unit = { d -> dest = d; showMore = false }
+    val gate = rememberOwnerGate()
+    val open: (Dest) -> Unit = { d -> if (d.ownerOnly) gate.run { dest = d; showMore = false } else { dest = d; showMore = false } }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Nutrice.Cream)) {
         val wide = maxWidth >= 600.dp

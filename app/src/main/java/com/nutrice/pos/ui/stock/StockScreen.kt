@@ -1,5 +1,7 @@
 ﻿package com.nutrice.pos.ui.stock
 
+import androidx.lifecycle.compose.LifecycleStartEffect
+import com.nutrice.pos.ui.rememberOwnerGate
 import com.nutrice.pos.ui.SoftDialogMotion
 import androidx.compose.animation.core.animateFloatAsState
 import com.nutrice.pos.ui.theme.Motion
@@ -76,16 +78,21 @@ import com.nutrice.pos.ui.NumberField
 import com.nutrice.pos.ui.ScreenFrame
 import com.nutrice.pos.ui.StatCard
 import com.nutrice.pos.ui.theme.Nutrice
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-// shortcut: "today" is fixed when the screen opens; reopen Stock after midnight to roll the day
-class StockViewModel(private val stock: StockRepository) : ViewModel() {
-    val rows: StateFlow<List<StockRow>?> = stock.observeRows().stateIn(viewModelScope, SharingStarted.Lazily, null)
+@OptIn(ExperimentalCoroutinesApi::class)
+class StockViewModel(private val stock: StockRepository, private val clock: () -> String) : ViewModel() {
+    // the screen stays alive across tabs and nights, so "sold today" follows the date each time it is shown
+    private val today = MutableStateFlow(clock())
+    fun refreshToday() { today.value = clock() }
+    val rows: StateFlow<List<StockRow>?> = today.flatMapLatest(stock::observeRows).stateIn(viewModelScope, SharingStarted.Lazily, null)
     private val _message = MutableStateFlow<String?>(null)
     val message = _message.asStateFlow()
     private val _saving = MutableStateFlow(false)
@@ -140,7 +147,8 @@ internal fun filterStockRows(rows: List<StockRow>, category: String, query: Stri
 @Composable
 fun StockScreen(modifier: Modifier = Modifier) {
     val app = LocalContext.current.applicationContext as NutriceApp
-    val vm: StockViewModel = viewModel { StockViewModel(app.stock) }
+    val vm: StockViewModel = viewModel { StockViewModel(app.stock, app.days::today) }
+    LifecycleStartEffect(vm) { vm.refreshToday(); onStopOrDispose {} }
     val loadedRows by vm.rows.collectAsStateWithLifecycle()
     val rows = loadedRows.orEmpty()
     val message by vm.message.collectAsStateWithLifecycle()
@@ -244,6 +252,7 @@ private fun StockLine(row: StockRow, onClick: () -> Unit) {
 
 @Composable
 private fun StockDialog(row: StockRow, vm: StockViewModel, onDone: () -> Unit) {
+    val gate = rememberOwnerGate()
     var action by rememberSaveable { mutableStateOf(Action.IN) }
     var qty by rememberSaveable { mutableStateOf("") }
     var supplier by rememberSaveable { mutableStateOf("") }
@@ -280,8 +289,9 @@ private fun StockDialog(row: StockRow, vm: StockViewModel, onDone: () -> Unit) {
                 val q = n ?: return@Button
                 when (action) {
                     Action.IN -> vm.stockIn(row, q, supplier)
-                    Action.COUNT -> vm.adjust(row, q)
-                    Action.WASTE -> vm.waste(row, q, supplier)
+                    // lowering stock can hide missing pieces, so only the owner does it
+                    Action.COUNT -> gate.run { vm.adjust(row, q) }
+                    Action.WASTE -> gate.run { vm.waste(row, q, supplier) }
                 }
             }) { ActionLabel(if (saving) "Saving…" else "Save", saving) }
         },

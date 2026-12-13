@@ -66,4 +66,23 @@ class MigrationTest {
             assertEquals(true, runCatching { db.execSQL("UPDATE bill SET checkout_id = 'same-attempt' WHERE id = 2") }.isFailure)
         }
     }
+
+    @Test
+    fun v6UpgradeKeepsStockAndSumsItFromTheIndexAlone() {
+        helper.createDatabase(dbPath, 6).use { db ->
+            db.execSQL("INSERT INTO item(id, name, category, price, color, low_stock, sort, hidden, type) VALUES (1, 'Mango', 'P25', 25, 0, 5, 0, 0, 'Ice Cream')")
+            db.execSQL("INSERT INTO stock_move(item_id, day, qty, type, created_at) VALUES (1, '2026-10-04', 10, 'IN', 0), (1, '2026-10-04', -3, 'SALE', 0)")
+        }
+        helper.runMigrationsAndValidate(dbPath, AppDatabase.VERSION, true).use { db ->
+            db.query("SELECT SUM(qty) FROM stock_move WHERE item_id = 1").use { c -> c.moveToFirst(); assertEquals(7, c.getInt(0)) }
+            // a plan without COVERING INDEX means every sale re-reads the whole ledger again
+            for (sql in listOf(
+                "SELECT SUM(qty) FROM stock_move WHERE item_id = 1",
+                "SELECT -SUM(qty) FROM stock_move WHERE item_id = 1 AND day = '2026-10-04' AND type IN ('SALE', 'CANCEL')",
+            )) {
+                val plan = db.query("EXPLAIN QUERY PLAN $sql").use { c -> buildString { while (c.moveToNext()) append(c.getString(3)) } }
+                assertEquals(plan, true, plan.contains("COVERING INDEX"))
+            }
+        }
+    }
 }
