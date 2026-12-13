@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -22,9 +24,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.verticalScroll
+import com.nutrice.pos.ui.LoadingContent
+import com.nutrice.pos.ui.theme.enter
+import com.nutrice.pos.ui.theme.exit
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHost
@@ -44,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -62,9 +71,9 @@ import com.nutrice.pos.domain.PayMethod
 import com.nutrice.pos.domain.rupees
 import com.nutrice.pos.ui.DatePickText
 import com.nutrice.pos.ui.ScreenFrame
-import com.nutrice.pos.ui.rememberOwnerGate
 import com.nutrice.pos.ui.theme.Nutrice
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -75,28 +84,46 @@ private val timeFormat = DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)
 private fun timeOf(bill: BillEntity): String = Instant.ofEpochMilli(bill.createdAt).atZone(ZoneId.systemDefault()).format(timeFormat)
 
 @Composable
-fun BillsScreen(modifier: Modifier = Modifier) {
+fun BillsScreen(modifier: Modifier = Modifier, initialBillId: Long? = null, initialBillDay: String? = null, onBillOpened: () -> Unit = {}) {
     val app = LocalContext.current.applicationContext as NutriceApp
     val vm: BillsViewModel = viewModel { BillsViewModel(app.bills) }
     val ui by vm.ui.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
-    val state = ui ?: return
+    LaunchedEffect(initialBillId, initialBillDay) {
+        if (initialBillId != null && initialBillDay != null) {
+            vm.openBill(initialBillId, LocalDate.parse(initialBillDay))
+            onBillOpened()
+        }
+    }
+    val state = ui ?: run {
+        ScreenFrame("Bills", modifier) {
+            LoadingContent("Loading bills…")
+        }
+        return
+    }
     val c = state.controls
 
     LaunchedEffect(c.message) { c.message?.let { snackbar.showSnackbar(it); vm.dismissMessage() } }
 
     Box(modifier.fillMaxSize()) {
         ScreenFrame("Bills", actions = {
-            TextButton(onClick = { vm.shiftDay(-1) }) { Text("‹", color = Color.White, fontSize = 22.sp) }
-            DatePickText(c.day, c.day.format(dayFormat), vm::setDay)
-            TextButton(onClick = { vm.shiftDay(1) }, enabled = !state.isToday) {
-                Text("›", color = if (state.isToday) Color.White.copy(alpha = 0.4f) else Color.White, fontSize = 22.sp)
+            Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { vm.shiftDay(-1) }, modifier = Modifier.semantics { contentDescription = "Previous day" }) {
+                    Text("‹", color = Color.White, fontSize = 22.sp)
+                }
+                DatePickText(c.day, c.day.format(dayFormat), vm::setDay)
+                IconButton(onClick = { vm.shiftDay(1) }, enabled = !state.isToday, modifier = Modifier.semantics { contentDescription = "Next day" }) {
+                    Text("›", color = if (state.isToday) Color.White.copy(alpha = 0.4f) else Color.White, fontSize = 22.sp)
+                }
             }
         }) {
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                 val wide = maxWidth >= 840.dp
                 BackHandler(enabled = !wide && state.selected != null) { vm.select(null) }
-                Row(Modifier.fillMaxSize().padding(start = 24.dp, end = 24.dp, bottom = 24.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                Row(
+                    Modifier.fillMaxSize().padding(start = 24.dp, top = 16.dp, end = 24.dp, bottom = 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                ) {
                     if (wide || state.selected == null) BillList(state, vm, Modifier.weight(1f))
                     if (state.selected != null) {
                         BillDetail(state, vm, if (wide) Modifier.width(340.dp) else Modifier.weight(1f), onBack = if (wide) null else ({ vm.select(null) }))
@@ -131,7 +158,7 @@ private fun BillList(state: BillsUi, vm: BillsViewModel, modifier: Modifier) {
                     shape = RoundedCornerShape(50),
                     color = if (selected) Nutrice.Purple else Color.Transparent,
                     contentColor = if (selected) Color.White else Nutrice.PurpleDeep,
-                    modifier = Modifier.height(44.dp).semantics { role = Role.RadioButton; this.selected = selected },
+                    modifier = Modifier.heightIn(min = 48.dp).semantics { role = Role.RadioButton; this.selected = selected },
                 ) {
                     Box(Modifier.padding(horizontal = 18.dp), contentAlignment = Alignment.Center) {
                         Text(f.label, fontSize = 14.sp, fontWeight = FontWeight.Bold)
@@ -146,14 +173,18 @@ private fun BillList(state: BillsUi, vm: BillsViewModel, modifier: Modifier) {
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
-        Surface(shape = RoundedCornerShape(20.dp), color = Color.White, border = BorderStroke(1.5.dp, Nutrice.Lilac), modifier = Modifier.weight(1f).fillMaxWidth()) {
+        Surface(shape = RoundedCornerShape(12.dp), color = Nutrice.Surface, border = BorderStroke(1.dp, Nutrice.Line), modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (state.rows.isEmpty()) {
-                Box(contentAlignment = Alignment.Center) { Text("No bills", color = Nutrice.Muted) }
+                Box(Modifier.padding(16.dp), contentAlignment = Alignment.Center) {
+                    Text(if (state.controls.query.isNotBlank() || state.controls.filter != BillFilter.ALL) "No matching bills. Clear the search or choose All." else "No sales for this day.", color = Nutrice.Muted)
+                }
             } else {
                 LazyColumn {
                     items(state.rows, key = { it.bill.id }) { row ->
-                        BillRow(row, row.bill.id == state.controls.selectedId) { vm.select(row.bill.id) }
-                        HorizontalDivider(color = Nutrice.Lilac)
+                        Column(Modifier.animateItem(fadeInSpec = enter(), placementSpec = enter(), fadeOutSpec = exit())) {
+                            BillRow(row, row.bill.id == state.controls.selectedId) { vm.select(row.bill.id) }
+                            HorizontalDivider(color = Nutrice.Lilac)
+                        }
                     }
                 }
             }
@@ -165,13 +196,14 @@ private fun BillList(state: BillsUi, vm: BillsViewModel, modifier: Modifier) {
 private fun SummaryCard(label: String, value: String, dark: Boolean, modifier: Modifier) {
     Surface(
         shape = RoundedCornerShape(20.dp),
-        color = if (dark) Nutrice.Plum else Color.White,
+        color = if (dark) Nutrice.Plum else Nutrice.Surface,
         border = if (dark) null else BorderStroke(1.5.dp, Nutrice.Lilac),
         modifier = modifier,
     ) {
         Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
-            Text(label, fontSize = 13.sp, color = if (dark) Nutrice.OnPlum else Nutrice.Muted)
-            Text(value, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = if (dark) Nutrice.Mango else Nutrice.Ink, maxLines = 1)
+            Text(label, color = if (dark) Nutrice.OnPlum else Nutrice.Muted, fontSize = 14.sp)
+            // shrinks to fit: three cards across a phone cut ₹1,325 to "₹1,32"
+            Text(value, fontWeight = FontWeight.Bold, color = if (dark) Nutrice.Mango else Nutrice.Ink, fontSize = 24.sp)
         }
     }
 }
@@ -179,7 +211,7 @@ private fun SummaryCard(label: String, value: String, dark: Boolean, modifier: M
 @Composable
 private fun BillRow(row: BillWithItems, selected: Boolean, onClick: () -> Unit) {
     val cancelled = row.bill.status == BillStatus.CANCELLED
-    Surface(onClick = onClick, color = if (selected) Nutrice.MangoTint else Color.White) {
+    Surface(onClick = onClick, color = if (selected) Nutrice.MangoTint else Nutrice.Surface) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f)) {
                 Text(row.bill.billNo, fontSize = 14.sp, fontWeight = FontWeight.Bold)
@@ -212,46 +244,54 @@ private fun PayChip(bill: BillEntity) {
 private fun BillDetail(state: BillsUi, vm: BillsViewModel, modifier: Modifier, onBack: (() -> Unit)?) {
     val bill = state.selected?.bill ?: return
     var askReason by rememberSaveable { mutableStateOf(false) }
-    val gate = rememberOwnerGate()
-    Surface(shape = RoundedCornerShape(24.dp), color = Color.White, border = BorderStroke(1.5.dp, Nutrice.Lilac), modifier = modifier.fillMaxHeight()) {
-        Column {
-            Column(Modifier.fillMaxWidth().background(Color(0xFFFBF4FD)).padding(20.dp)) {
-                if (onBack != null) TextButton(onClick = onBack) { Text("‹ All bills", color = Nutrice.Purple) }
+    LaunchedEffect(bill.id, bill.status) { if (bill.status == BillStatus.CANCELLED) askReason = false }
+    val app = LocalContext.current.applicationContext as NutriceApp
+    // a closed day is locked, so offering Cancel would only end in an error after the reason is typed
+    val dayClosed = remember(bill.day) { app.days.observe(bill.day) }.collectAsStateWithLifecycle(null).value?.isClosed == true
+    Surface(shape = RoundedCornerShape(12.dp), color = Nutrice.Surface, border = BorderStroke(1.dp, Nutrice.Line), modifier = modifier.fillMaxHeight()) {
+        LazyColumn {
+            item {
+            Column(Modifier.fillMaxWidth().background(Nutrice.Lilac).padding(20.dp)) {
+                if (onBack != null) TextButton(onClick = onBack) { Text("‹ All bills", color = Nutrice.PurpleDeep) }
                 Text(bill.billNo, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
                 Text("${state.controls.day.format(dayFormat)} · ${timeOf(bill)} · ${bill.staff}", fontSize = 13.sp, color = Nutrice.Muted)
                 if (bill.status == BillStatus.CANCELLED) {
                     Text("Cancelled: ${bill.cancelReason.orEmpty()}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Nutrice.Danger, modifier = Modifier.padding(top = 6.dp))
                 }
             }
-            LazyColumn(Modifier.weight(1f).padding(horizontal = 20.dp)) {
+            }
                 items(state.lines, key = { it.id }) { l ->
-                    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
                         Text("${l.name} × ${l.qty}", fontSize = 15.sp, modifier = Modifier.weight(1f))
                         Text(rupees(l.unitPrice * l.qty), fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     }
-                    HorizontalDivider(color = Nutrice.Lilac)
+                    HorizontalDivider(Modifier.padding(horizontal = 20.dp), color = Nutrice.Lilac)
                 }
-            }
+            item {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text("Total", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                    Text(rupees(bill.total), fontSize = 32.sp, fontWeight = FontWeight.ExtraBold, color = Nutrice.Purple)
+                    Text(rupees(bill.total), fontSize = 32.sp, fontWeight = FontWeight.ExtraBold, color = Nutrice.PurpleDeep)
                 }
                 if (bill.cashAmt > 0) PaidLine("Cash", bill.cashAmt)
                 if (bill.gpayAmt > 0) PaidLine("GPay", bill.gpayAmt)
-                if (bill.status == BillStatus.PAID) {
+                if (bill.status == BillStatus.PAID && dayClosed) {
+                    Text("Day closed and locked: this bill can no longer be cancelled.", fontSize = 13.sp, color = Nutrice.Muted, modifier = Modifier.padding(top = 10.dp))
+                } else if (bill.status == BillStatus.PAID) {
                     OutlinedButton(
-                        onClick = { gate.run { askReason = true } },
-                        modifier = Modifier.fillMaxWidth().padding(top = 10.dp).height(52.dp),
+                        onClick = { vm.beginCancel(); askReason = true },
+                        modifier = Modifier.fillMaxWidth().padding(top = 10.dp).heightIn(min = 52.dp),
                         shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(2.dp, Color(0xFFF3C3D3)),
-                        colors = ButtonDefaults.outlinedButtonColors(containerColor = Color(0xFFFFF5F8), contentColor = Nutrice.Danger),
+                        border = BorderStroke(1.dp, Nutrice.Danger),
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = Nutrice.DangerSoft, contentColor = Nutrice.Danger),
                     ) { Text("Cancel bill", fontSize = 15.sp, fontWeight = FontWeight.Bold) }
                 }
             }
+            }
         }
     }
-    if (askReason) CancelDialog(bill.billNo, onDismiss = { askReason = false }) { reason -> askReason = false; vm.cancelSelected(reason) }
+    if (askReason) CancelDialog(bill.billNo, state.controls.cancelling, state.controls.cancelError,
+        onDismiss = { askReason = false }, onConfirm = vm::cancelSelected)
 }
 
 @Composable
@@ -263,24 +303,25 @@ private fun PaidLine(label: String, amount: Long) {
 }
 
 @Composable
-private fun CancelDialog(billNo: String, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
-    var reason by rememberSaveable { mutableStateOf("") }
+private fun CancelDialog(billNo: String, saving: Boolean, error: String?, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
+    var reason by rememberSaveable(billNo) { mutableStateOf("") }
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!saving) onDismiss() },
         title = { SoftDialogMotion(); Text("Cancel $billNo?") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Stock goes back and the bill stays in the list as cancelled.")
-                OutlinedTextField(value = reason, onValueChange = { reason = it }, label = { Text("Reason") }, singleLine = true)
+                OutlinedTextField(value = reason, onValueChange = { reason = it }, label = { Text("Reason") }, singleLine = true,
+                    enabled = !saving, isError = error != null, supportingText = { error?.let { Text(it) } })
             }
         },
         confirmButton = {
             Button(
                 onClick = { onConfirm(reason) },
-                enabled = reason.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(containerColor = Nutrice.Danger),
-            ) { Text("Cancel bill") }
+                enabled = reason.isNotBlank() && !saving,
+                colors = ButtonDefaults.buttonColors(containerColor = Nutrice.Danger, contentColor = MaterialTheme.colorScheme.onError),
+            ) { Text(if (saving) "Cancelling…" else "Cancel bill") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Keep bill") } },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !saving) { Text("Keep bill") } },
     )
 }

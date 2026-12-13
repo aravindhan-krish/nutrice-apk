@@ -1,6 +1,7 @@
 package com.nutrice.pos.ui.billing
 
 import androidx.room.Room
+import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
 import com.nutrice.pos.data.AppDatabase
 import com.nutrice.pos.data.BillRepository
@@ -19,7 +20,7 @@ class ClearUndoTest {
 
     private val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), AppDatabase::class.java)
         .allowMainThreadQueries().build().also { runBlocking { it.seedMenuIfEmpty() } }
-    private val vm = BillingViewModel(db.itemDao(), BillRepository(db)) { "Owner" }
+    private val vm = BillingViewModel(db.itemDao(), BillRepository(db), SavedStateHandle()) { "Owner" }
 
     @After
     fun tearDown() = db.close()

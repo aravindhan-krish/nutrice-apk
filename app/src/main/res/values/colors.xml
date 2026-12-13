@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="nutrice_purple">#FF6B2A8F</color>
     <color name="nutrice_plum">#FF2A0E3D</color>
-    <color name="nutrice_mango">#FFF6A821</color>
+    <color name="nutrice_purple">#FF6B2A8F</color>
     <color name="nutrice_cream">#FFFFF9F2</color>
 </resources>

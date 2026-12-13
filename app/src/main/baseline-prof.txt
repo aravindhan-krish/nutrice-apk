@@ -1,0 +1,4 @@
+# Compile all of the app's own code ahead of time. The app is small, so this costs little, and no screen
+# runs interpreted the first time it opens. Compose and the other libraries ship their own profiles.
+HSPLcom/nutrice/pos/**->**(**)**
+Lcom/nutrice/pos/**;

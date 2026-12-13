@@ -45,9 +45,10 @@ fun itemPhoto(item: ItemEntity): ImageBitmap? {
     return flavourImage(item.name)?.let { cachedImage(it) }
 }
 
-/** Decodes every photo off the main thread at launch, so the first Home grid already has them. */
-fun prewarmImages(res: Resources) {
-    (listOf(R.drawable.nutrice_logo_wide, R.drawable.nutrice_logo) + FLAVOUR_IMAGES.values).forEach { bitmap(res, it) }
+/** Decodes every photo, bundled and [uploaded], off the main thread at launch, so the first Home grid already has them. */
+fun prewarmImages(context: Context, uploaded: List<String>) {
+    (listOf(R.drawable.nutrice_logo_wide, R.drawable.nutrice_logo) + FLAVOUR_IMAGES.values).forEach { bitmap(context.resources, it) }
+    uploaded.forEach { uploadedPhoto(context, it) }
 }
 
 private val FLAVOUR_IMAGES = mapOf(

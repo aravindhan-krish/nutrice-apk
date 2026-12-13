@@ -97,7 +97,7 @@ object Xlsx {
         return sb.toString()
     }
 
-    private fun number(v: Number): String = when (v) {
+    internal fun number(v: Number): String = when (v) {
         is BigDecimal -> v.stripTrailingZeros().toPlainString()
         is Double, is Float -> BigDecimal(v.toString()).stripTrailingZeros().toPlainString()
         else -> v.toString()
@@ -106,7 +106,7 @@ object Xlsx {
     /** Excel refuses sheet names over 31 characters or with []:*?/\ in them. */
     private fun sheetName(name: String) = name.replace(Regex("[\\[\\]:*?/\\\\]"), " ").take(31)
 
-    private fun esc(s: String): String = buildString {
+    internal fun esc(s: String): String = buildString {
         s.forEach { ch ->
             when {
                 ch == '&' -> append("&amp;")

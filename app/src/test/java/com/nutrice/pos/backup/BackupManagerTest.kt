@@ -3,15 +3,19 @@ package com.nutrice.pos.backup
 import android.app.Application
 import android.content.Context
 import androidx.room.Room
+import androidx.room.RoomDatabase
 import androidx.test.core.app.ApplicationProvider
 import com.nutrice.pos.data.AppDatabase
 import com.nutrice.pos.data.BillRepository
+import com.nutrice.pos.data.MoveType
+import com.nutrice.pos.data.StockMoveEntity
 import com.nutrice.pos.domain.CartLine
 import com.nutrice.pos.domain.PayMethod
 import com.nutrice.pos.domain.Payment
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.time.LocalDateTime
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
@@ -21,6 +25,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -38,13 +43,17 @@ class BackupManagerTest {
     private lateinit var backups: BackupManager
     private var clock = LocalDateTime.of(2026, 10, 4, 21, 30)
 
-    private fun openDb() = Room.databaseBuilder(context, AppDatabase::class.java, DB_NAME).allowMainThreadQueries().build()
+    private fun openDb() = Room.databaseBuilder(context, AppDatabase::class.java, DB_NAME).allowMainThreadQueries()
+        .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING).build()
 
     @Before
     fun setUp() = runBlocking {
         context.deleteDatabase(DB_NAME)
+        photosDir(context).deleteRecursively()
+        File(context.filesDir, "restore-rollback").deleteRecursively()
         db = openDb()
         db.seedMenuIfEmpty()
+        db.itemDao().observeVisible().first().forEach { db.stockDao().insert(StockMoveEntity(itemId = it.item.id, day = "2026-10-04", qty = 100, type = MoveType.IN, createdAt = 0)) }
         dir = File(context.cacheDir, "backups-test").apply { deleteRecursively() }
         backups = BackupManager(context, { db }, DirBackupStore(dir)) { clock }
     }
@@ -53,6 +62,8 @@ class BackupManagerTest {
     fun tearDown() {
         runCatching { db.close() }
         context.deleteDatabase(DB_NAME)
+        photosDir(context).deleteRecursively()
+        File(context.filesDir, "restore-rollback").deleteRecursively()
     }
 
     private suspend fun sellMango() {
@@ -104,10 +115,12 @@ class BackupManagerTest {
         val photo = File(photosDir(context).apply { deleteRecursively(); mkdirs() }, "0a1b-2c.jpg").apply { writeText("jpeg") }
         val file = backups.backupNow()
         photo.delete()
+        val laterPhoto = File(photosDir(context), "cafe.jpg").apply { writeText("not in backup") }
 
         backups.restore({ File(dir, file.name).inputStream() }, AppDatabase.VERSION)
 
         assertEquals("jpeg", photo.readText())
+        assertFalse(laterPhoto.exists())
     }
 
     @Test
@@ -126,5 +139,108 @@ class BackupManagerTest {
     fun backupFromANewerAppIsRefused() = runBlocking {
         val file = backups.backupNow()
         assertTrue(runCatching { backups.verify({ File(dir, file.name).inputStream() }, currentVersion = AppDatabase.VERSION - 1) }.isFailure)
+    }
+
+    @Test
+    fun partialDatabaseReplacementRollsBackCurrentRecords() = runBlocking {
+        sellMango()
+        val file = backups.backupNow()
+        clock = clock.plusMinutes(1)
+        sellMango()
+        val failing = BackupManager(context, { db }, DirBackupStore(dir), installFile = { from, to ->
+            to.writeText("partial database")
+            throw IOException("disk write failed for ${from.name}")
+        }) { clock }
+
+        val error = runCatching { failing.restore({ File(dir, file.name).inputStream() }, AppDatabase.VERSION) }.exceptionOrNull() as RestoreException
+
+        assertTrue(error.restartRequired)
+        assertTrue(error.previousDataRestored)
+        assertTrue(error.message!!.contains("Previous data was restored"))
+        db = openDb()
+        assertEquals(2, billCount(db))
+        assertEquals(2, backups.list().size)
+        assertFalse(File(context.filesDir, "restore-rollback/ready").exists())
+    }
+
+    @Test
+    fun photoInstallFailureRestoresCurrentDatabaseAndExactPhotoSet() = runBlocking {
+        val photo = File(photosDir(context).apply { mkdirs() }, "cafe.jpg").apply { writeText("old photo") }
+        sellMango()
+        val file = backups.backupNow()
+        clock = clock.plusMinutes(1)
+        sellMango()
+        photo.writeText("current photo")
+        val added = File(photosDir(context), "beef.jpg").apply { writeText("new item") }
+        val failing = BackupManager(context, { db }, DirBackupStore(dir), installFile = { from, to ->
+            if (from.extension == "jpg") throw IOException("photo write failed")
+            from.copyTo(to, overwrite = true)
+        }) { clock }
+
+        val error = runCatching { failing.restore({ File(dir, file.name).inputStream() }, AppDatabase.VERSION) }.exceptionOrNull() as RestoreException
+
+        assertTrue(error.previousDataRestored)
+        db = openDb()
+        assertEquals(2, billCount(db))
+        assertEquals("current photo", photo.readText())
+        assertEquals("new item", added.readText())
+    }
+
+    @Test
+    fun walInstallFailureRollsBackTheDatabaseAndItsJournalTogether() = runBlocking {
+        sellMango()
+        val file = backups.backupNow()
+        clock = clock.plusMinutes(1)
+        sellMango()
+        var failedWal = false
+        val failing = BackupManager(context, { db }, DirBackupStore(dir), installFile = { from, to ->
+            if (to.name == "$DB_NAME-wal") {
+                failedWal = true
+                to.writeText("partial WAL")
+                throw IOException("WAL write failed")
+            }
+            from.copyTo(to, overwrite = true)
+        }) { clock }
+
+        val error = runCatching { failing.restore({ File(dir, file.name).inputStream() }, AppDatabase.VERSION) }.exceptionOrNull() as RestoreException
+
+        assertTrue(failedWal)
+        assertTrue(error.previousDataRestored)
+        db = openDb()
+        assertEquals(2, billCount(db))
+    }
+
+    @Test
+    fun startupRecoversJournalBeforeOpeningTheDatabase() = runBlocking {
+        sellMango()
+        val photo = File(photosDir(context).apply { mkdirs() }, "cafe.jpg").apply { writeText("current photo") }
+        db.close()
+        val rollback = File(context.filesDir, "restore-rollback").apply { mkdirs() }
+        listOf(DB_NAME, "$DB_NAME-wal", "$DB_NAME-shm").forEach { name ->
+            context.getDatabasePath(name).takeIf { it.exists() }?.copyTo(File(rollback, name))
+        }
+        photosDir(context).copyRecursively(File(rollback, "photos"))
+        File(rollback, "ready").writeText("1")
+        context.getDatabasePath(DB_NAME).writeText("interrupted replacement")
+        photo.writeText("partial photo")
+
+        recoverPendingRestore(context)
+
+        db = openDb()
+        assertEquals(1, billCount(db))
+        assertEquals("current photo", photo.readText())
+        assertFalse(rollback.exists())
+    }
+
+    @Test
+    fun incompleteRecoveryJournalFailsClosedWithoutDeletingLiveData() = runBlocking {
+        sellMango()
+        val rollback = File(context.filesDir, "restore-rollback").apply { mkdirs() }
+        File(rollback, "ready").writeText("1")
+
+        assertTrue(runCatching { recoverPendingRestore(context) }.isFailure)
+
+        assertEquals(1, billCount(db))
+        assertTrue(File(rollback, "ready").exists())
     }
 }

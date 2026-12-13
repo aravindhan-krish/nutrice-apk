@@ -1,4 +1,4 @@
-package com.nutrice.pos.ui.profile
+﻿package com.nutrice.pos.ui.profile
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -30,10 +30,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nutrice.pos.NutriceApp
+import com.nutrice.pos.data.SettingKey
 import com.nutrice.pos.domain.Dashboard
 import com.nutrice.pos.domain.DaySales
 import com.nutrice.pos.domain.ReportCalculator
 import com.nutrice.pos.domain.costPaiseOf
+import com.nutrice.pos.domain.marginCostPaise
 import com.nutrice.pos.domain.rupees
 import com.nutrice.pos.domain.rupeesPaise
 import com.nutrice.pos.ui.StatCard
@@ -46,7 +48,6 @@ import java.util.Locale
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 
 class ProfileViewModel(app: NutriceApp) : ViewModel() {
@@ -62,13 +63,19 @@ class ProfileViewModel(app: NutriceApp) : ViewModel() {
             costs.toCosts(),
             expenses.groupBy { YearMonth.from(LocalDate.parse(it.day)) }.mapValues { (_, xs) -> xs.sumOf { it.amount } },
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    }.stateIn(viewModelScope, SharingStarted.Lazily, null)
 
     /** Pieces in the freezer and what they cost at buying price, in paise. */
-    val stock: StateFlow<Pair<Int, Long>> = app.stock.observeRows().map { rows ->
+    val stock: StateFlow<Pair<Int, Long>> = combine(app.stock.observeRows(), app.settings) { rows, settings ->
         val left = rows.filter { it.stock > 0 }
-        left.sumOf { it.stock } to left.sumOf { it.stock * costPaiseOf(it.item.category) }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0 to 0L)
+        left.sumOf { it.stock } to left.sumOf { row ->
+            val item = row.item
+            val cost = marginCostPaise(item.price, settings?.get(SettingKey.itemMargin(item.id)))
+                ?: marginCostPaise(item.price, settings?.get(SettingKey.menuMargin(item.type, item.price)))
+                ?: costPaiseOf(item.category)
+            row.stock * cost
+        }
+    }.stateIn(viewModelScope, SharingStarted.Lazily, 0 to 0L)
 }
 
 private val weekDayFormat = DateTimeFormatter.ofPattern("EEE d", Locale.ENGLISH)
@@ -92,7 +99,7 @@ fun ProfileOverview(wide: Boolean) {
         Week(d, Modifier.fillMaxWidth())
         Months(d, Modifier.fillMaxWidth())
     }
-    Text("Profit is selling minus buying price, less each day's share of rent and EB. Monthly profit also takes off that month's expenses.", fontSize = 12.sp, color = Nutrice.Muted)
+    Text("Item margin is sales minus buying cost. Daily and weekly profit deduct rent and electricity, before other expenses. Monthly net profit also deducts other expenses.", fontSize = 12.sp, color = Nutrice.Muted)
 }
 
 @Composable
@@ -101,7 +108,7 @@ private fun Today(d: Dashboard) {
     val bills = t.sales?.bills ?: 0
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         StatCard("Sales today", rupees(t.sales?.total ?: 0), Modifier.weight(1f), dark = true, note = "$bills ${if (bills == 1) "bill" else "bills"}")
-        StatCard("Profit today", rupeesPaise(t.profitPaise), Modifier.weight(1f), note = "after rent + EB")
+        StatCard("Profit before other expenses", rupeesPaise(t.profitPaise), Modifier.weight(1f), note = "today; after rent + electricity")
     }
 }
 
@@ -110,7 +117,7 @@ private fun Week(d: Dashboard, modifier: Modifier) {
     val max = (d.week.maxOfOrNull { it.sales?.total ?: 0 } ?: 0).coerceAtLeast(1)
     Card(modifier) {
         Text("This week", fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
-        Header("Day")
+        Header("Day", "Before other expenses")
         d.week.asReversed().forEach { r ->
             val sales = r.sales?.total ?: 0
             BarRow(r.day.format(weekDayFormat), sales.toFloat() / max, rupees(sales), r.profitPaise, highlight = r == d.today)
@@ -127,7 +134,7 @@ private fun Months(d: Dashboard, modifier: Modifier) {
     val max = (months.maxOfOrNull { it.sales } ?: 0).coerceAtLeast(1)
     Card(modifier) {
         Text("Monthly", fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
-        Header("Month")
+        Header("Month", "Net profit")
         months.asReversed().forEach { m ->
             BarRow(m.month.format(monthFormat), m.sales.toFloat() / max, rupees(m.sales), m.netPaise, highlight = m == d.months.last())
         }
@@ -137,18 +144,18 @@ private fun Months(d: Dashboard, modifier: Modifier) {
 
 @Composable
 private fun Card(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Surface(shape = RoundedCornerShape(24.dp), color = Color.White, border = BorderStroke(1.5.dp, Nutrice.Lilac), modifier = modifier) {
+    Surface(shape = RoundedCornerShape(24.dp), color = Nutrice.Surface, border = BorderStroke(1.5.dp, Nutrice.Lilac), modifier = modifier) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
     }
 }
 
 @Composable
-private fun Header(first: String) {
+private fun Header(first: String, profitLabel: String) {
     Row {
         Text(first, Modifier.width(72.dp), fontSize = 12.sp, color = Nutrice.Muted)
         Box(Modifier.weight(1f))
         Text("Sales", Modifier.width(72.dp), fontSize = 12.sp, color = Nutrice.Muted, textAlign = TextAlign.End)
-        Text("Profit", Modifier.width(88.dp), fontSize = 12.sp, color = Nutrice.Muted, textAlign = TextAlign.End)
+        Text(profitLabel, Modifier.width(88.dp), fontSize = 12.sp, color = Nutrice.Muted, textAlign = TextAlign.End)
     }
 }
 
@@ -174,3 +181,5 @@ private fun TotalRow(sales: String, profitPaise: Long) {
         Text(rupeesPaise(profitPaise), Modifier.width(88.dp), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = if (profitPaise < 0) Nutrice.Danger else Nutrice.Ink, textAlign = TextAlign.End)
     }
 }
+
+

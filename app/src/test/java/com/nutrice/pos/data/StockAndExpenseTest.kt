@@ -6,8 +6,12 @@ import com.nutrice.pos.domain.CartLine
 import com.nutrice.pos.domain.ExpenseCategory
 import com.nutrice.pos.domain.PayMethod
 import com.nutrice.pos.domain.Payment
+import com.nutrice.pos.export.monthSheets
+import com.nutrice.pos.export.statement
 import com.nutrice.pos.ui.expenses.byCategory
 import java.time.LocalDateTime
+import java.time.LocalDate
+import java.time.YearMonth
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -46,7 +50,7 @@ class StockAndExpenseTest {
 
     @Test
     fun ledgerAddsUpStockInSalesAndCount() = runBlocking {
-        stock.stockIn(mango.id, 40, "Nutrice depot", 15)
+        stock.stockIn(mango.id, 40, "Nutrice depot")
         BillRepository(db) { clock }.save(listOf(CartLine(mango.id, mango.name, mango.price, 3)), Payment(PayMethod.CASH, 75, 0), "Staff")
 
         val row = mangoRow()
@@ -60,7 +64,7 @@ class StockAndExpenseTest {
 
     @Test
     fun badStockEntriesAreRejected() = runBlocking {
-        assertTrue(runCatching { stock.stockIn(mango.id, 0, null, null) }.isFailure)
+        assertTrue(runCatching { stock.stockIn(mango.id, 0, null) }.isFailure)
         assertTrue(runCatching { stock.adjustTo(mango.id, -5) }.isFailure)
         assertEquals(0, mangoRow().stock)
     }
@@ -75,6 +79,60 @@ class StockAndExpenseTest {
         assertEquals(3, month.size)
         assertEquals(listOf(ExpenseCategory.SALARY to 10_000L, ExpenseCategory.SELAVU to 735L), month.byCategory())
         assertEquals(0, expenses.observeMonth("2026-11").first().size)
+    }
+
+    @Test
+    fun expensesSaveIndependentlyOfAnEmptyDrawer() = runBlocking {
+        val days = DayRepository(db) { clock }
+        days.open(0, "Staff")
+        expenses.add(501, ExpenseCategory.OTHER, "x", PayMethod.CASH, null)
+        expenses.add(1_000, ExpenseCategory.SUPPLIER, "depot", PayMethod.GPAY, null)
+
+        val month = expenses.observeMonth("2026-10").first()
+        assertEquals(mapOf("x" to ("CASH" to 501L), "depot" to ("GPAY" to 1_000L)), month.associate { it.paidTo to (it.method to it.amount) })
+        val sheets = monthSheets(db, YearMonth.from(clock), clock.toLocalDate())
+        assertEquals(setOf("Cash", "GPay"), sheets.single { it.name == "Expenses" }.rows.drop(1).map { it[3] }.toSet())
+        assertEquals(1_501L, sheets.single { it.name == "Sales" }.rows.single { it.firstOrNull() == "Expenses ₹" }.last())
+
+        val closed = days.close("2026-10-04", 0, "Owner")
+        assertEquals(0L, closed.cashExpenses)
+        assertEquals(0L, expectedCash(closed.openingCash, closed.cashSales!!, closed.cashExpenses!!))
+    }
+
+    @Test
+    fun statementIncludesBothEndsAcrossMonthsAndReconcilesEachDrawer() = runBlocking {
+        val from = LocalDate.of(2026, 10, 31)
+        val to = LocalDate.of(2026, 11, 1)
+        for (day in listOf(from.minusDays(1), from, to, to.plusDays(1))) {
+            val at = day.atTime(12, 0)
+            ExpenseRepository(db) { at }.add(50, ExpenseCategory.OTHER, "Shop", PayMethod.CASH, null)
+            val drawer = DayRepository(db) { at }
+            drawer.open(100, "Owner")
+            if (day == from) drawer.close(day.toString(), 98, "Owner")
+        }
+        val selected = statement(db, from, to)
+        assertEquals(listOf(from, to), selected.report.days.map { it.day })
+        assertEquals(100L, selected.report.expenses)
+        assertEquals(listOf(from.toString(), to.toString()), selected.sheets[3].rows.drop(1).map { it.first() })
+        assertEquals(listOf(-2L, null), selected.drawers.map { it.difference })
+        assertTrue(selected.hasTransactions)
+    }
+
+    @Test
+    fun expenseCanBeDeletedUntilTheDayCloses() = runBlocking {
+        val days = DayRepository(db) { clock }
+        days.open(500, "Staff")
+        expenses.add(100, ExpenseCategory.SELAVU, "typo", PayMethod.CASH, null)
+        expenses.add(50, ExpenseCategory.SELAVU, "s. muthu", PayMethod.CASH, null)
+        val month = expenses.observeMonth("2026-10").first()
+        expenses.delete(month.first { it.paidTo == "typo" })
+        assertEquals(listOf("s. muthu"), expenses.observeMonth("2026-10").first().map { it.paidTo })
+
+        val closed = days.close("2026-10-04", 500, "Owner")
+        assertEquals(0L, closed.cashExpenses)
+        assertEquals(500L, expectedCash(closed.openingCash, closed.cashSales!!, closed.cashExpenses!!))
+        assertTrue(runCatching { expenses.delete(month.first { it.paidTo == "s. muthu" }) }.isFailure)
+        assertEquals(1, expenses.observeMonth("2026-10").first().size)
     }
 
     @Test

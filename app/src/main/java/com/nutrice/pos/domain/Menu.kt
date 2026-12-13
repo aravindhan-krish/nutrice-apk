@@ -16,6 +16,9 @@ enum class Category(val label: String, val price: Long, val costPaise: Long) {
 /** Buying price for an item's stored category name; 0 for an unknown one. */
 fun costPaiseOf(category: String): Long = Category.entries.firstOrNull { it.name == category }?.costPaise ?: 0
 
+internal fun marginCostPaise(price: Long, margin: String?): Long? =
+    margin?.toLongOrNull()?.takeIf { it in 0..(price * 100) }?.let { price * 100 - it }
+
 /** The owner's profit sheet: one row per selling rate (Kulfi shares the ₹40 row). */
 val profitByRate: List<Category> = Category.entries.distinctBy { it.price }
 

@@ -1,5 +1,6 @@
 package com.nutrice.pos.data
 
+import androidx.room.withTransaction
 import com.nutrice.pos.domain.ExpenseCategory
 import com.nutrice.pos.domain.PayMethod
 import java.time.LocalDateTime
@@ -14,18 +15,28 @@ class StockRepository(
 
     fun observeRows() = dao.observeRows(now().toLocalDate().toString())
 
-    suspend fun stockIn(itemId: Long, qty: Int, supplier: String?, unitCost: Long?) {
+    suspend fun stockIn(itemId: Long, qty: Int, supplier: String?) {
         require(qty > 0) { "Quantity must be more than 0" }
-        require(unitCost == null || unitCost >= 0) { "Cost cannot be negative" }
-        dao.insert(move(itemId, qty, MoveType.IN, supplier?.trim()?.ifBlank { null }).copy(unitCost = unitCost))
+        dao.insert(move(itemId, qty, MoveType.IN, supplier?.trim()?.ifBlank { null }))
     }
 
     /** Sets stock to the counted number by logging the difference. Returns the difference. */
     suspend fun adjustTo(itemId: Long, counted: Int): Int {
         require(counted >= 0) { "Count cannot be negative" }
-        val diff = counted - dao.stockOf(itemId)
-        if (diff != 0) dao.insert(move(itemId, diff, MoveType.ADJUST, "Count: $counted"))
-        return diff
+        return db.withTransaction {
+            val diff = counted - dao.stockOf(itemId)
+            if (diff != 0) dao.insert(move(itemId, diff, MoveType.ADJUST, "Count: $counted"))
+            diff
+        }
+    }
+
+    suspend fun waste(itemId: Long, qty: Int, reason: String) {
+        require(qty > 0) { "Quantity must be more than 0" }
+        require(reason.isNotBlank()) { "A wastage reason is required" }
+        db.withTransaction {
+            require(qty <= dao.stockOf(itemId)) { "Wastage cannot exceed available stock" }
+            dao.insert(move(itemId, -qty, MoveType.WASTE, reason.trim()))
+        }
     }
 
     private fun move(itemId: Long, qty: Int, type: String, reason: String?): StockMoveEntity {
@@ -48,13 +59,23 @@ class ExpenseRepository(
         require(paidTo.isNotBlank()) { "Paid to is required" }
         require(method != PayMethod.SPLIT) { "Pick Cash or GPay" }
         val at = now()
-        db.requireDayOpenForChanges(at.toLocalDate().toString())
-        db.expenseDao().insert(
-            ExpenseEntity(
-                day = at.toLocalDate().toString(), category = category.name, paidTo = paidTo.trim(), amount = amount,
-                method = method.name, note = note?.trim()?.ifBlank { null },
-                createdAt = at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(),
-            ),
-        )
+        val day = at.toLocalDate().toString()
+        db.withTransaction {
+            db.requireDayOpenForChanges(day)
+            db.expenseDao().insert(
+                ExpenseEntity(
+                    day = day, category = category.name, paidTo = paidTo.trim(), amount = amount,
+                    method = method.name, note = note?.trim()?.ifBlank { null },
+                    createdAt = at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(),
+                ),
+            )
+        }
     }
+
+    /** Takes back a mistyped expense; a closed day keeps its expenses. */
+    suspend fun delete(expense: ExpenseEntity) = db.withTransaction {
+        db.requireDayOpenForChanges(expense.day)
+        db.expenseDao().delete(expense.id)
+    }
+
 }

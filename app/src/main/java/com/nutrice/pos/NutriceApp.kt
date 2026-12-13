@@ -8,24 +8,22 @@ import androidx.room.Room
 import com.nutrice.pos.backup.BackupManager
 import com.nutrice.pos.backup.DB_NAME
 import com.nutrice.pos.backup.defaultBackupStore
+import com.nutrice.pos.backup.recoverPendingRestore
 import com.nutrice.pos.data.AppDatabase
 import com.nutrice.pos.data.BillRepository
 import com.nutrice.pos.data.DayRepository
 import com.nutrice.pos.data.ExpenseRepository
-import com.nutrice.pos.data.SettingKey
 import com.nutrice.pos.data.StockRepository
-import com.nutrice.pos.domain.Role
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-/** Holds the app's single database, repositories and who is signed in. */
+/** Holds the app's single database and repositories. */
 class NutriceApp : Application() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -42,15 +40,13 @@ class NutriceApp : Application() {
     lateinit var backups: BackupManager
         private set
 
-    /** Key/value settings; null until first loaded, so the app never shows unlocked before PINs are known. */
+    /** Key/value settings; null until first loaded. */
     lateinit var settings: StateFlow<Map<String, String>?>
         private set
 
-    /** Null = locked. Set by the PIN screen; tapping the logo locks again. */
-    val role = MutableStateFlow<Role?>(null)
-
     override fun onCreate() {
         super.onCreate()
+        recoverPendingRestore(this)
         db = Room.databaseBuilder(this, AppDatabase::class.java, DB_NAME).build()
         bills = BillRepository(db)
         stock = StockRepository(db)
@@ -61,15 +57,11 @@ class NutriceApp : Application() {
             .map { rows -> rows.associate { it.key to it.value } }
             .stateIn(scope, SharingStarted.Eagerly, null)
         scope.launch { db.seedMenuIfEmpty() }
-        scope.launch { prewarmImages(resources) }
+        scope.launch { prewarmImages(this@NutriceApp, db.itemDao().photos()) }
     }
 
-    /** With no owner PIN set yet, the app is open and everyone acts as owner. */
-    fun effectiveRole(settings: Map<String, String>, role: Role?): Role? =
-        if (settings[SettingKey.OWNER_PIN] == null) Role.OWNER else role
-
     /** Name recorded on bills and day open/close. */
-    fun signedInLabel(): String = effectiveRole(settings.value.orEmpty(), role.value)?.label ?: Role.STAFF.label
+    fun signedInLabel(): String = "Owner"
 
     /**
      * Relaunches the app in a fresh process, needed after a restore replaced the database file.

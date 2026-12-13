@@ -27,8 +27,19 @@ interface ItemDao {
     @Query("UPDATE item SET price = :price WHERE id = :id")
     suspend fun setPrice(id: Long, price: Long)
 
+    /** Stores the selling price and its buying-cost group together. */
+    @Query("UPDATE item SET category = :category, price = :price WHERE id = :id")
+    suspend fun setPriceGroup(id: Long, category: String, price: Long)
+
+    @Query("UPDATE item SET photo = :photo WHERE id = :id")
+    suspend fun setPhoto(id: Long, photo: String?)
+
     @Query("SELECT * FROM item ORDER BY sort")
     fun observeAll(): Flow<List<ItemEntity>>
+
+    /** File names of the owner's uploaded item photos. */
+    @Query("SELECT photo FROM item WHERE photo IS NOT NULL")
+    suspend fun photos(): List<String>
 
     @Query("UPDATE item SET hidden = :hidden WHERE id = :id")
     suspend fun setHidden(id: Long, hidden: Boolean)
@@ -67,6 +78,9 @@ interface ExpenseDao {
 
     @Insert
     suspend fun insert(expense: ExpenseEntity): Long
+
+    @Query("DELETE FROM expense WHERE id = :id")
+    suspend fun delete(id: Long)
 }
 
 @Dao
@@ -104,6 +118,9 @@ interface BillDao {
     @Query("SELECT * FROM bill WHERE id = :id")
     suspend fun get(id: Long): BillEntity?
 
+    @Query("SELECT * FROM bill WHERE checkout_id = :checkoutId")
+    suspend fun byCheckoutId(checkoutId: String): BillEntity?
+
     @Query("SELECT * FROM bill_line WHERE bill_id = :billId ORDER BY id")
     suspend fun lines(billId: Long): List<BillLineEntity>
 
@@ -127,6 +144,9 @@ interface BillDao {
     )
     suspend fun billsIn(prefix: String): List<BillWithItems>
 
+    @Query("SELECT l.* FROM bill_line l JOIN bill b ON b.id = l.bill_id WHERE b.day LIKE :prefix || '%' ORDER BY b.day, b.created_at, b.id, l.id")
+    suspend fun linesIn(prefix: String): List<BillLineEntity>
+
     @Query("UPDATE bill SET status = :status, cancel_reason = :reason WHERE id = :id")
     suspend fun setStatus(id: Long, status: String, reason: String?)
 
@@ -145,6 +165,9 @@ interface BillDao {
 
 @Dao
 interface DayDao {
+    @Query("SELECT * FROM business_day WHERE day BETWEEN :from AND :to ORDER BY day")
+    suspend fun between(from: String, to: String): List<BusinessDayEntity>
+
     @Query("SELECT * FROM business_day WHERE day = :day")
     fun observe(day: String): Flow<BusinessDayEntity?>
 
@@ -165,6 +188,9 @@ interface DayDao {
         """,
     )
     suspend fun close(day: String, closedAt: Long, closedBy: String, counted: Long, cashSales: Long, gpaySales: Long, bills: Int, cashExpenses: Long): Int
+
+    @Query("UPDATE business_day SET counted_cash = :counted WHERE day = :day AND closed_at IS NOT NULL")
+    suspend fun correctCount(day: String, counted: Long): Int
 
     /** [prefix] is a month ("2026-10") or a single day ("2026-10-04"). */
     @Query(
@@ -195,9 +221,4 @@ interface DayDao {
     )
     fun observeItemSales(prefix: String): Flow<List<ItemSalesRow>>
 
-    @Query("SELECT COALESCE(SUM(amount), 0) FROM expense WHERE day = :day AND method = 'CASH'")
-    fun observeCashExpenses(day: String): Flow<Long>
-
-    @Query("SELECT COALESCE(SUM(amount), 0) FROM expense WHERE day = :day AND method = 'CASH'")
-    suspend fun cashExpensesOn(day: String): Long
 }

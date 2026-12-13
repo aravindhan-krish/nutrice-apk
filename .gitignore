@@ -5,6 +5,8 @@
 .DS_Store
 /build
 /app/build
+/sheet-data/build
+/sheets/build
 /captures
 .externalNativeBuild
 .cxx
