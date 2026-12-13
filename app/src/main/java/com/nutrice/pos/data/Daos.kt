@@ -27,9 +27,12 @@ interface ItemDao {
     @Query("UPDATE item SET price = :price WHERE id = :id")
     suspend fun setPrice(id: Long, price: Long)
 
-    /** Moves an item to another price group; price and buying cost always come from the group together. */
+    /** Stores the selling price and its buying-cost group together. */
     @Query("UPDATE item SET category = :category, price = :price WHERE id = :id")
     suspend fun setPriceGroup(id: Long, category: String, price: Long)
+
+    @Query("UPDATE item SET photo = :photo WHERE id = :id")
+    suspend fun setPhoto(id: Long, photo: String?)
 
     @Query("SELECT * FROM item ORDER BY sort")
     fun observeAll(): Flow<List<ItemEntity>>
@@ -115,6 +118,9 @@ interface BillDao {
     @Query("SELECT * FROM bill WHERE id = :id")
     suspend fun get(id: Long): BillEntity?
 
+    @Query("SELECT * FROM bill WHERE checkout_id = :checkoutId")
+    suspend fun byCheckoutId(checkoutId: String): BillEntity?
+
     @Query("SELECT * FROM bill_line WHERE bill_id = :billId ORDER BY id")
     suspend fun lines(billId: Long): List<BillLineEntity>
 
@@ -138,6 +144,9 @@ interface BillDao {
     )
     suspend fun billsIn(prefix: String): List<BillWithItems>
 
+    @Query("SELECT l.* FROM bill_line l JOIN bill b ON b.id = l.bill_id WHERE b.day LIKE :prefix || '%' ORDER BY b.day, b.created_at, b.id, l.id")
+    suspend fun linesIn(prefix: String): List<BillLineEntity>
+
     @Query("UPDATE bill SET status = :status, cancel_reason = :reason WHERE id = :id")
     suspend fun setStatus(id: Long, status: String, reason: String?)
 
@@ -156,6 +165,9 @@ interface BillDao {
 
 @Dao
 interface DayDao {
+    @Query("SELECT * FROM business_day WHERE day BETWEEN :from AND :to ORDER BY day")
+    suspend fun between(from: String, to: String): List<BusinessDayEntity>
+
     @Query("SELECT * FROM business_day WHERE day = :day")
     fun observe(day: String): Flow<BusinessDayEntity?>
 
@@ -209,9 +221,4 @@ interface DayDao {
     )
     fun observeItemSales(prefix: String): Flow<List<ItemSalesRow>>
 
-    @Query("SELECT COALESCE(SUM(amount), 0) FROM expense WHERE day = :day AND method = 'CASH'")
-    fun observeCashExpenses(day: String): Flow<Long>
-
-    @Query("SELECT COALESCE(SUM(amount), 0) FROM expense WHERE day = :day AND method = 'CASH'")
-    suspend fun cashExpensesOn(day: String): Long
 }

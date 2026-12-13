@@ -8,7 +8,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.flow.Flow
 
-/** Drawer cash that should be there: float + cash sales − cash paid out. */
+/** Drawer cash: float + cash sales, preserving expense deductions frozen by older versions. */
 fun expectedCash(opening: Long, cashSales: Long, cashExpenses: Long): Long = opening + cashSales - cashExpenses
 
 /** Opens a day with its float and closes it with the counted cash, freezing the Z-report. */
@@ -24,7 +24,6 @@ class DayRepository(
     fun observeUnclosedBefore(day: String): Flow<List<BusinessDayEntity>> = dao.observeUnclosedBefore(day)
     fun observeSales(prefix: String) = dao.observeSales(prefix)
     fun observeItemSales(prefix: String) = dao.observeItemSales(prefix)
-    fun observeCashExpenses(day: String) = dao.observeCashExpenses(day)
 
     private fun millis(at: LocalDateTime) = at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
 
@@ -48,7 +47,7 @@ class DayRepository(
             dao.close(
                 day = day, closedAt = millis(now()), closedBy = by, counted = countedCash,
                 cashSales = sales?.cash ?: 0, gpaySales = sales?.gpay ?: 0, bills = sales?.bills ?: 0,
-                cashExpenses = dao.cashExpensesOn(day),
+                cashExpenses = 0,
             )
             dao.get(day)!!
         }

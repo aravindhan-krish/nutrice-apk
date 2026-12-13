@@ -7,6 +7,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.nutrice.pos.ui.AppShell
+import com.nutrice.pos.ui.StartupOpening
 import com.nutrice.pos.ui.theme.NutriceTheme
 
 class MainActivity : ComponentActivity() {
@@ -16,7 +17,9 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT))
         setContent {
             NutriceTheme {
-                AppShell()
+                StartupOpening(freshLaunch = savedInstanceState == null) {
+                    AppShell()
+                }
             }
         }
     }

@@ -11,14 +11,14 @@ import androidx.room.PrimaryKey
 data class ItemEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
-    /** [com.nutrice.pos.domain.Category] name. */
+    /** Buying-cost group: [com.nutrice.pos.domain.Category] name. */
     val category: String,
     val price: Long,
     val color: Long,
     @ColumnInfo(name = "low_stock") val lowStock: Int = 5,
     val sort: Int,
     val hidden: Boolean = false,
-    /** Kind of item, e.g. Ice Cream or Kulfi. Price and buying cost still come from [category]. */
+    /** Kind of item, e.g. Ice Cream or Kulfi. Buying cost comes from [category]; [price] is the selling price. */
     @ColumnInfo(defaultValue = "Ice Cream") val type: String = "Ice Cream",
     /** File name of the owner's uploaded photo in [com.nutrice.pos.backup.photosDir]; null shows the bundled photo or [color]. */
     val photo: String? = null,
@@ -36,7 +36,7 @@ object BillStatus {
 
 @Entity(
     tableName = "bill",
-    indices = [Index(value = ["bill_no"], unique = true), Index(value = ["day"])],
+    indices = [Index(value = ["bill_no"], unique = true), Index(value = ["day"]), Index(value = ["checkout_id"], unique = true)],
 )
 data class BillEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -53,6 +53,8 @@ data class BillEntity(
     @ColumnInfo(name = "gpay_amt") val gpayAmt: Long,
     val status: String = BillStatus.PAID,
     @ColumnInfo(name = "cancel_reason") val cancelReason: String? = null,
+    /** Stable identity of one checkout attempt; old bills have no identity. */
+    @ColumnInfo(name = "checkout_id") val checkoutId: String? = null,
 )
 
 /** A bill with its lines summarised as "Mango ×2, Grape ×3" for the bills list. */
@@ -123,7 +125,7 @@ data class ExpenseEntity(
     val category: String,
     @ColumnInfo(name = "paid_to") val paidTo: String,
     val amount: Long,
-    /** CASH or GPAY: cash expenses lower the drawer's expected cash at day close. */
+    /** CASH or GPAY; expenses are recorded independently of the cash drawer. */
     val method: String,
     val note: String? = null,
     @ColumnInfo(name = "created_at") val createdAt: Long,
@@ -146,10 +148,11 @@ data class SettingEntity(
 )
 
 object SettingKey {
-    const val OWNER_PIN = "owner_pin"
-    const val STAFF_PIN = "staff_pin"
     const val SHOP_NAME = "shop_name"
     const val UPI_ID = "upi_id"
+
+    fun menuMargin(type: String, price: Long) = "menu_margin:$price:$type"
+    fun itemMargin(id: Long) = "item_margin:$id"
 }
 
 /**

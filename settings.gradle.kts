@@ -23,4 +23,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "NutricePOS"
-include(":app")
+include(":app", ":sheet-data", ":sheets")

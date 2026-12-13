@@ -2,7 +2,9 @@ package com.nutrice.pos.ui.theme
 
 import androidx.compose.animation.core.CubicBezierEasing
 import android.provider.Settings
-import androidx.compose.animation.core.Animatable
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.LinearOutSlowInEasing
@@ -11,9 +13,12 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalContext
 
@@ -33,7 +38,17 @@ val LocalReduceMotion = staticCompositionLocalOf { false }
 @Composable
 fun rememberReduceMotion(): Boolean {
     val resolver = LocalContext.current.contentResolver
-    return remember { Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
+    var reduced by remember(resolver) { mutableStateOf(Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f) }
+    DisposableEffect(resolver) {
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                reduced = Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+            }
+        }
+        resolver.registerContentObserver(Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE), false, observer)
+        onDispose { resolver.unregisterContentObserver(observer) }
+    }
+    return reduced
 }
 
 /** Entrance timing: fast-out slow-in. */
@@ -57,13 +72,3 @@ fun <T> pop(): FiniteAnimationSpec<T> =
 /** Icon swaps: scale 0.25 to 1 with a fade, emphasized easing, no overshoot. */
 val EmphasizedEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 
-/** Horizontal shake offset in dp, played each time [trigger] goes up (wrong PIN). */
-@Composable
-fun rememberShake(trigger: Int): Float {
-    val x = remember { Animatable(0f) }
-    val reduce = LocalReduceMotion.current
-    LaunchedEffect(trigger) {
-        if (trigger > 0 && !reduce) for (v in listOf(14f, -12f, 9f, -6f, 3f, 0f)) x.animateTo(v, tween(45))
-    }
-    return x.value
-}

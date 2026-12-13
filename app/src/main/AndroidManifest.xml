@@ -2,6 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <queries>
+        <package android:name="com.nutrice.sheets" />
+    </queries>
+
     <application
         android:name=".NutriceApp"
         android:allowBackup="false"

@@ -14,13 +14,17 @@ import androidx.room.withTransaction
 import com.nutrice.pos.data.AppDatabase
 import java.io.File
 import java.io.InputStream
+import java.io.IOException
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 const val DB_NAME = "nutrice.db"
 private const val WAL_NAME = "$DB_NAME-wal"
@@ -117,21 +121,52 @@ fun defaultBackupStore(context: Context): BackupStore =
         }
     }
 
+class RestoreException(
+    val restartRequired: Boolean,
+    val previousDataRestored: Boolean,
+    message: String,
+    cause: Throwable,
+) : IOException(message, cause)
+
+private val DATABASE_FILES = listOf(DB_NAME, WAL_NAME, "$DB_NAME-shm")
+private fun rollbackDir(context: Context) = File(context.filesDir, "restore-rollback")
+
+/** Runs before Room opens: an interrupted replacement always returns to the previous complete state. */
+fun recoverPendingRestore(context: Context) {
+    val rollback = rollbackDir(context)
+    if (!File(rollback, "ready").exists()) return
+    check(File(rollback, DB_NAME).isFile && File(rollback, PHOTOS).isDirectory) { "Restore recovery is incomplete. Keep the safety backup and contact the owner before recording sales." }
+    DATABASE_FILES.forEach { name ->
+        val previous = File(rollback, name)
+        val live = context.getDatabasePath(name)
+        if (previous.exists()) previous.copyTo(live, overwrite = true)
+        else check(!live.exists() || live.delete()) { "Could not remove incomplete $name" }
+    }
+    val livePhotos = photosDir(context)
+    check(!livePhotos.exists() || livePhotos.deleteRecursively()) { "Could not remove incomplete photos" }
+    check(File(rollback, PHOTOS).copyRecursively(livePhotos, overwrite = true)) { "Could not recover previous photos" }
+    check(rollback.deleteRecursively()) { "Could not finish restore recovery" }
+}
+
 class BackupManager(
     private val context: Context,
     private val db: () -> AppDatabase,
     private val store: BackupStore,
+    private val installFile: (File, File) -> Unit = { from, to -> from.copyTo(to, overwrite = true); Unit },
     private val now: () -> LocalDateTime = LocalDateTime::now,
 ) {
     private val dbFile get() = context.getDatabasePath(DB_NAME)
     private val stamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
+    private val mutex = Mutex()
 
     suspend fun list(): List<BackupFile> = withContext(Dispatchers.IO) { store.list() }
 
     fun shareUri(file: BackupFile): Uri = store.shareUri(file)
 
     /** Zips the database, saves it, and keeps only the newest 30. */
-    suspend fun backupNow(): BackupFile = withContext(Dispatchers.IO) {
+    suspend fun backupNow(): BackupFile = mutex.withLock { createBackup() }
+
+    private suspend fun createBackup(): BackupFile = withContext(Dispatchers.IO) {
         val tmp = File(context.cacheDir, "backup-tmp.zip")
         val room = db()
         // holding the write lock means no commit or checkpoint can change the files while they are copied
@@ -155,9 +190,14 @@ class BackupManager(
      * Checks a backup before anything is replaced. Returns the database version inside it.
      * Throws if it is not a Nutrice backup or was made by a newer app.
      */
-    suspend fun verify(open: () -> InputStream, currentVersion: Int): Int = withContext(Dispatchers.IO) {
+    suspend fun verify(open: () -> InputStream, currentVersion: Int): Int = mutex.withLock { verifyBackup(open, currentVersion) }
+
+    private suspend fun verifyBackup(open: () -> InputStream, currentVersion: Int): Int = withContext(Dispatchers.IO) {
         val dir = unzip(open, File(context.cacheDir, "restore-check"))
         val version = SQLiteDatabase.openDatabase(File(dir, DB_NAME).path, null, SQLiteDatabase.OPEN_READONLY).use { sql ->
+            sql.rawQuery("PRAGMA quick_check", null).use { c ->
+                check(c.moveToFirst() && c.getString(0) == "ok") { "The backup database is damaged" }
+            }
             sql.rawQuery("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('item', 'bill')", null).use { c ->
                 c.moveToFirst()
                 require(c.getInt(0) == 2) { "This is not a Nutrice backup" }
@@ -172,17 +212,50 @@ class BackupManager(
      * Replaces the live database with the backup. The current data is backed up first. The app must restart
      * afterwards (the open database is closed here and cannot be used again).
      */
-    suspend fun restore(open: () -> InputStream, currentVersion: Int) {
-        verify(open, currentVersion)
-        backupNow()
-        withContext(Dispatchers.IO) {
+    suspend fun restore(open: () -> InputStream, currentVersion: Int) = mutex.withLock {
+        verifyBackup(open, currentVersion)
+        val safety = createBackup()
+        withContext(NonCancellable + Dispatchers.IO) {
             val staged = File(context.cacheDir, "restore-check")
+            val rollback = rollbackDir(context)
+            check(!File(rollback, "ready").exists()) { "Restart the app to finish the previous restore recovery" }
+            check(!rollback.exists() || rollback.deleteRecursively()) { "Could not prepare restore recovery" }
+            check(rollback.mkdirs()) { "Could not prepare restore recovery" }
+            var ready = false
             db().close()
-            listOf(dbFile, File(dbFile.path + "-wal"), File(dbFile.path + "-shm")).forEach { it.delete() }
-            File(staged, DB_NAME).copyTo(dbFile, overwrite = true)
-            File(staged, WAL_NAME).takeIf { it.exists() }?.copyTo(File(dbFile.path + "-wal"), overwrite = true)
-            File(staged, PHOTOS).takeIf { it.exists() }?.copyRecursively(photosDir(context), overwrite = true)
-            staged.deleteRecursively()
+            try {
+                DATABASE_FILES.forEach { name ->
+                    context.getDatabasePath(name).takeIf { it.exists() }?.copyTo(File(rollback, name))
+                }
+                val oldPhotos = photosDir(context)
+                if (oldPhotos.exists()) check(oldPhotos.copyRecursively(File(rollback, PHOTOS))) { "Could not preserve current photos" }
+                else check(File(rollback, PHOTOS).mkdirs()) { "Could not preserve current photos" }
+                File(rollback, "ready").outputStream().use { out -> out.write(1); out.fd.sync() }
+                ready = true
+                DATABASE_FILES.forEach { name ->
+                    val from = File(staged, name)
+                    val to = context.getDatabasePath(name)
+                    if (from.exists()) installFile(from, to)
+                    else check(!to.exists() || to.delete()) { "Could not remove old $name" }
+                }
+                val livePhotos = photosDir(context)
+                check(!livePhotos.exists() || livePhotos.deleteRecursively()) { "Could not replace photos" }
+                check(livePhotos.mkdirs()) { "Could not create restored photos" }
+                File(staged, PHOTOS).listFiles().orEmpty().forEach { installFile(it, File(livePhotos, it.name)) }
+                // The journal is removed only after database and photos have both been installed.
+                check(File(rollback, "ready").delete()) { "Could not finish restore" }
+                rollback.deleteRecursively()
+                staged.deleteRecursively()
+            } catch (e: Exception) {
+                val recovered = if (ready) runCatching { recoverPendingRestore(context) }.isSuccess else true
+                throw RestoreException(
+                    restartRequired = true,
+                    previousDataRestored = recovered,
+                    message = if (recovered) "Restore failed. Previous data was restored. Restart the app before continuing."
+                    else "Restore failed and recovery could not finish. Keep safety backup ${safety.name}. Restart to retry recovery; do not record new sales until it succeeds.",
+                    cause = e,
+                )
+            }
         }
     }
 

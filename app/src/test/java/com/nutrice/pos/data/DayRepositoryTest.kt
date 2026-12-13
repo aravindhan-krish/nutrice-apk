@@ -39,6 +39,7 @@ class DayRepositoryTest {
         bills = BillRepository(db) { clock }
         expenses = ExpenseRepository(db) { clock }
         val items = db.itemDao().observeVisible().first().associate { it.item.name to it.item }
+        items.values.forEach { db.stockDao().insert(StockMoveEntity(itemId = it.id, day = "2026-10-04", qty = 100, type = MoveType.IN, createdAt = 0)) }
         mango = items.getValue("Mango").let { CartLine(it.id, it.name, it.price, 2) }
         grape = items.getValue("Grape").let { CartLine(it.id, it.name, it.price, 3) }
     }
@@ -56,15 +57,29 @@ class DayRepositoryTest {
         expenses.add(100, ExpenseCategory.SELAVU, "s. muthu", PayMethod.CASH, null)
         expenses.add(40, ExpenseCategory.OTHER, "shop", PayMethod.GPAY, null)
 
-        val z = days.close("2026-10-04", countedCash = 440, by = "Owner")
+        val z = days.close("2026-10-04", countedCash = 540, by = "Owner")
 
         assertEquals(50L, z.cashSales)
         assertEquals(30L, z.gpaySales)
         assertEquals(2, z.bills)
-        assertEquals(100L, z.cashExpenses) // GPay expense does not leave the drawer
-        assertEquals(450L, expectedCash(z.openingCash, z.cashSales!!, z.cashExpenses!!))
-        assertEquals(440L, z.countedCash)
+        assertEquals(0L, z.cashExpenses)
+        assertEquals(550L, expectedCash(z.openingCash, z.cashSales!!, z.cashExpenses!!))
+        assertEquals(140L, expenses.observeMonth("2026-10").first().sumOf { it.amount })
+        assertEquals(540L, z.countedCash)
         assertEquals("Owner", z.closedBy)
+    }
+
+    @Test
+    fun historicalClosedDrawerKeepsItsFrozenExpenseDeduction() = runBlocking {
+        days.open(500, "Staff")
+        db.dayDao().close("2026-10-04", 1, "Owner", 440, 50, 30, 2, 100)
+
+        days.correctCount("2026-10-04", 450)
+
+        val z = days.observe("2026-10-04").first()!!
+        assertEquals(100L, z.cashExpenses)
+        assertEquals(450L, expectedCash(z.openingCash, z.cashSales!!, z.cashExpenses!!))
+        assertEquals(450L, z.countedCash)
     }
 
     @Test

@@ -35,10 +35,11 @@ class MigrationTest {
         }
 
         helper.runMigrationsAndValidate(dbPath, AppDatabase.VERSION, true).use { db ->
-            db.query("SELECT bill_no, total FROM bill").use { c ->
+            db.query("SELECT bill_no, total, checkout_id FROM bill").use { c ->
                 c.moveToFirst()
                 assertEquals("NP-2026-000001", c.getString(0))
                 assertEquals(50, c.getInt(1))
+                assertEquals(true, c.isNull(2))
             }
             db.query("SELECT SUM(qty), MAX(unit_cost) FROM stock_move").use { c ->
                 c.moveToFirst()
@@ -50,6 +51,19 @@ class MigrationTest {
             db.query("SELECT unit_cost_paise FROM bill_line").use { c -> c.moveToFirst(); assertEquals(1500, c.getInt(0)) }
             db.query("SELECT group_concat(type) FROM (SELECT type FROM item ORDER BY id)").use { c -> c.moveToFirst(); assertEquals("Ice Cream,Kulfi", c.getString(0)) }
             db.query("SELECT COUNT(*) FROM business_day").use { c -> c.moveToFirst(); assertEquals(0, c.getInt(0)) }
+        }
+    }
+
+    @Test
+    fun v5UpgradePreservesRecordsAndAddsUniqueNullableCheckoutIdentity() {
+        helper.createDatabase(dbPath, 5).use { db ->
+            db.execSQL("INSERT INTO bill(id, bill_no, day, created_at, staff, total, discount, method, cash_amt, gpay_amt, status) VALUES (1, 'OLD-1', '2026-10-04', 0, 'Staff', 25, 0, 'CASH', 25, 0, 'PAID')")
+            db.execSQL("INSERT INTO bill(id, bill_no, day, created_at, staff, total, discount, method, cash_amt, gpay_amt, status) VALUES (2, 'OLD-2', '2026-10-04', 0, 'Staff', 25, 0, 'CASH', 25, 0, 'PAID')")
+        }
+        helper.runMigrationsAndValidate(dbPath, AppDatabase.VERSION, true).use { db ->
+            db.query("SELECT COUNT(*) FROM bill WHERE checkout_id IS NULL").use { c -> c.moveToFirst(); assertEquals(2, c.getInt(0)) }
+            db.execSQL("UPDATE bill SET checkout_id = 'same-attempt' WHERE id = 1")
+            assertEquals(true, runCatching { db.execSQL("UPDATE bill SET checkout_id = 'same-attempt' WHERE id = 2") }.isFailure)
         }
     }
 }

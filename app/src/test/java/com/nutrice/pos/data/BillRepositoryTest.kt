@@ -35,6 +35,7 @@ class BillRepositoryTest {
         repo = BillRepository(db) { clock }
         db.seedMenuIfEmpty()
         items = db.itemDao().observeVisible().first().associate { it.item.name to it.item }
+        items.values.forEach { db.stockDao().insert(StockMoveEntity(itemId = it.id, day = "2026-10-04", qty = 100, type = MoveType.IN, createdAt = 0)) }
     }
 
     @After
@@ -54,8 +55,8 @@ class BillRepositoryTest {
         assertEquals(80L, bill.total)
         assertEquals("2026-10-04", bill.day)
         assertEquals(2, db.billDao().lines(bill.id).size)
-        assertEquals(-2, stockOf("Mango"))
-        assertEquals(-3, stockOf("Grape"))
+        assertEquals(98, stockOf("Mango"))
+        assertEquals(97, stockOf("Grape"))
     }
 
     @Test
@@ -64,6 +65,32 @@ class BillRepositoryTest {
         // 2 Mango at ₹25 (₹10 profit each) + 3 Grape at ₹10 (₹3 each) = ₹29
         assertEquals(2_900L, db.dayDao().salesOn("2026-10-04")?.margin)
         assertEquals(mapOf("Mango" to 2_000L, "Grape" to 900L), db.dayDao().observeItemSales("2026-10").first().associate { it.name to it.margin })
+    }
+
+    @Test
+    fun categoryMarginAppliesToNewBillsForThatTypeAndPrice() = runBlocking {
+        val payment = Payment(PayMethod.CASH, 80, 0)
+        val before = repo.save(sampleCart, payment, "Counter")
+        db.settingsDao().put(SettingKey.menuMargin("Ice Cream", 10), "400")
+        val after = repo.save(sampleCart, payment, "Counter")
+
+        assertEquals(mapOf("Mango" to 1_500L, "Grape" to 700L), db.billDao().lines(before.id).associate { it.name to it.unitCostPaise })
+        assertEquals(mapOf("Mango" to 1_500L, "Grape" to 600L), db.billDao().lines(after.id).associate { it.name to it.unitCostPaise })
+        assertEquals(6_100L, db.dayDao().salesOn("2026-10-04")?.margin)
+
+        val grape = items.getValue("Grape")
+        db.settingsDao().put(SettingKey.itemMargin(grape.id), "500")
+        val custom = repo.save(sampleCart, payment, "Counter")
+        assertEquals(500L, db.billDao().lines(custom.id).single { it.itemId == grape.id }.unitCostPaise)
+        db.settingsDao().remove(SettingKey.itemMargin(grape.id))
+        val cleared = repo.save(sampleCart, payment, "Counter")
+        assertEquals(600L, db.billDao().lines(cleared.id).single { it.itemId == grape.id }.unitCostPaise)
+        assertEquals(500L, db.billDao().lines(custom.id).single { it.itemId == grape.id }.unitCostPaise)
+
+        val kulfi = items.getValue("Mava Kulfi")
+        db.itemDao().setPrice(kulfi.id, 10)
+        val otherType = repo.save(listOf(line("Mava Kulfi", 1).copy(unitPrice = 10)), Payment(PayMethod.CASH, 10, 0), "Counter")
+        assertEquals(2_600L, db.billDao().lines(otherType.id).single().unitCostPaise)
     }
 
     @Test
@@ -80,7 +107,7 @@ class BillRepositoryTest {
     fun wrongPaymentIsRejectedAndLeavesNoGap() = runBlocking {
         val failed = runCatching { repo.save(sampleCart, Payment(PayMethod.SPLIT, 60, 10), "Counter") }
         assertTrue(failed.isFailure)
-        assertEquals(0, stockOf("Mango"))
+        assertEquals(100, stockOf("Mango"))
         assertEquals("04OCT26-E001", repo.save(sampleCart, Payment(PayMethod.SPLIT, 60, 20), "Counter").billNo)
     }
 
@@ -91,7 +118,7 @@ class BillRepositoryTest {
 
         repo.cancel(wrong.id, "wrong item")
 
-        assertEquals(0, stockOf("Mango"))
+        assertEquals(100, stockOf("Mango"))
         val day = repo.observeDay("2026-10-04").first()
         assertEquals(2, day.size)
         val totals = day.map { it.bill }.totals()
@@ -102,7 +129,7 @@ class BillRepositoryTest {
         assertEquals(BillStatus.CANCELLED, db.billDao().get(wrong.id)?.status)
         assertEquals(BillStatus.PAID, db.billDao().get(kept.id)?.status)
         assertTrue(runCatching { repo.cancel(wrong.id, "again") }.isFailure)
-        assertEquals(0, stockOf("Mango"))
+        assertEquals(100, stockOf("Mango"))
     }
 
     @Test
@@ -118,5 +145,31 @@ class BillRepositoryTest {
     fun billListShowsItemSummary() = runBlocking {
         repo.save(sampleCart, Payment(PayMethod.CASH, 80, 0), "Counter")
         assertEquals("Mango ×2, Grape ×3", repo.observeDay("2026-10-04").first().single().items)
+    }
+
+    @Test
+    fun replayedCheckoutReturnsTheOriginalWithoutConsumingStockAgain() = runBlocking {
+        val first = repo.save(sampleCart, Payment(PayMethod.CASH, 80, 0), "Counter", "attempt-1")
+        clock = clock.plusDays(1)
+        val replay = repo.save(sampleCart, Payment(PayMethod.CASH, 80, 0), "Counter", "attempt-1")
+        assertEquals(first, replay)
+        assertEquals(98, stockOf("Mango"))
+        assertEquals(1, db.billDao().billsIn("2026").size)
+        assertEquals(first.id, repo.byCheckoutId("attempt-1")?.id)
+    }
+
+    @Test
+    fun stockIsRecheckedInsideCommitAndFailedSaleDoesNotUseANumber() = runBlocking {
+        val failed = runCatching { repo.save(listOf(line("Mango", 101)), Payment(PayMethod.CASH, 2525, 0), "Counter") }
+        assertTrue(failed.exceptionOrNull()?.message?.contains("only 100 left") == true)
+        assertEquals(100, stockOf("Mango"))
+        assertEquals(0, db.billDao().billsIn("2026").size)
+        assertEquals("04OCT26-E001", repo.save(sampleCart, Payment(PayMethod.CASH, 80, 0), "Counter").billNo)
+    }
+
+    @Test
+    fun repeatedItemLinesCannotBypassStockLimit() = runBlocking {
+        assertTrue(runCatching { repo.save(listOf(line("Mango", 60), line("Mango", 60)), Payment(PayMethod.CASH, 3000, 0), "Counter") }.isFailure)
+        assertEquals(100, stockOf("Mango"))
     }
 }
