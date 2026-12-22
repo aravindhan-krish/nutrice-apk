@@ -1,6 +1,7 @@
 package com.nutrice.pos.data
 
 import androidx.room.withTransaction
+import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -19,6 +20,9 @@ class DayRepository(
     private val dao = db.dayDao()
 
     fun today(): String = now().toLocalDate().toString()
+
+    /** Time left until [today] changes, so a screen left on overnight can roll over. */
+    fun millisToTomorrow(): Long = now().let { Duration.between(it, it.toLocalDate().plusDays(1).atStartOfDay()).toMillis() }
 
     fun observe(day: String): Flow<BusinessDayEntity?> = dao.observe(day)
     fun observeUnclosedBefore(day: String): Flow<List<BusinessDayEntity>> = dao.observeUnclosedBefore(day)
@@ -63,6 +67,12 @@ class DayRepository(
 /** Throws when [day] has been closed: a locked day takes no new bills, cancels or expenses. */
 suspend fun AppDatabase.requireDayOpenForChanges(day: String) {
     check(dayDao().get(day)?.isClosed != true) { "${shown(day)} is closed and locked" }
+}
+
+/** Throws unless [day] has been opened and not closed: a sale before opening would be counted twice, in the float and in cash sales. */
+suspend fun AppDatabase.requireDayOpenForSales(day: String) {
+    requireDayOpenForChanges(day)
+    checkNotNull(dayDao().get(day)) { "${shown(day)} is not opened yet. Enter the opening cash first." }
 }
 
 /** "29 Oct" for messages; staff never see raw ISO dates. */

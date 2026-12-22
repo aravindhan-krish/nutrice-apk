@@ -6,6 +6,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.nutrice.pos.data.AppDatabase
 import com.nutrice.pos.data.BillRepository
+import com.nutrice.pos.data.DayRepository
 import com.nutrice.pos.data.MoveType
 import com.nutrice.pos.data.StockMoveEntity
 import com.nutrice.pos.domain.CartLine
@@ -39,6 +40,7 @@ class CartRestoreTest {
     private val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), AppDatabase::class.java)
         .allowMainThreadQueries().build().also { room -> runBlocking {
             room.seedMenuIfEmpty()
+            DayRepository(room).open(0, "Owner")
             room.itemDao().observeVisible().first().forEach { room.stockDao().insert(StockMoveEntity(itemId = it.item.id, day = "2026-11-09", qty = 100, type = MoveType.IN, createdAt = 0)) }
         } }
 
@@ -147,6 +149,7 @@ class CartRestoreTest {
         try {
             runBlocking {
                 delayedDb.seedMenuIfEmpty()
+                DayRepository(delayedDb).open(0, "Owner")
                 delayedDb.stockDao().insert(StockMoveEntity(itemId = 1, day = "2026-11-09", qty = 10, type = MoveType.IN, createdAt = 0))
             }
             executor.execute { blocked.countDown(); release.await(10, TimeUnit.SECONDS) }

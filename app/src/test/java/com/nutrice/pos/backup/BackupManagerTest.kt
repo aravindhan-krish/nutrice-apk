@@ -7,6 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.test.core.app.ApplicationProvider
 import com.nutrice.pos.data.AppDatabase
 import com.nutrice.pos.data.BillRepository
+import com.nutrice.pos.data.DayRepository
 import com.nutrice.pos.data.MoveType
 import com.nutrice.pos.data.StockMoveEntity
 import com.nutrice.pos.domain.CartLine
@@ -53,6 +54,7 @@ class BackupManagerTest {
         File(context.filesDir, "restore-rollback").deleteRecursively()
         db = openDb()
         db.seedMenuIfEmpty()
+        DayRepository(db) { clock }.open(0, "Staff")
         db.itemDao().observeVisible().first().forEach { db.stockDao().insert(StockMoveEntity(itemId = it.item.id, day = "2026-10-04", qty = 100, type = MoveType.IN, createdAt = 0)) }
         dir = File(context.cacheDir, "backups-test").apply { deleteRecursively() }
         backups = BackupManager(context, { db }, DirBackupStore(dir)) { clock }
@@ -230,6 +232,31 @@ class BackupManagerTest {
         assertEquals(1, billCount(db))
         assertEquals("current photo", photo.readText())
         assertFalse(rollback.exists())
+    }
+
+    @Test
+    fun recoveryKilledDuringCleanupStillOpensOnTheNextLaunch() = runBlocking {
+        sellMango()
+        db.close()
+        val rollback = File(context.filesDir, "restore-rollback").apply { mkdirs() }
+        listOf(DB_NAME, "$DB_NAME-wal", "$DB_NAME-shm").forEach { name ->
+            context.getDatabasePath(name).takeIf { it.exists() }?.copyTo(File(rollback, name))
+        }
+        File(rollback, "photos").mkdirs()
+        File(rollback, "ready").writeText("1")
+
+        val killed = runCatching {
+            recoverPendingRestore(context) { journal ->
+                File(journal, DB_NAME).delete()
+                throw IOException("process died")
+            }
+        }
+        assertEquals("process died", killed.exceptionOrNull()?.message)
+
+        recoverPendingRestore(context) // the next launch
+
+        db = openDb()
+        assertEquals(1, billCount(db))
     }
 
     @Test

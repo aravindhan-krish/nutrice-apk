@@ -53,11 +53,14 @@ interface ItemDao {
 
 @Dao
 interface StockDao {
+    /** Sold today = today's sales minus today's bills cancelled; cancelling an older bill only returns its stock. */
     @Query(
         """
         SELECT item.*,
             COALESCE((SELECT SUM(qty) FROM stock_move WHERE item_id = item.id), 0) AS stock,
-            COALESCE((SELECT -SUM(qty) FROM stock_move WHERE item_id = item.id AND day = :day AND type IN ('SALE', 'CANCEL')), 0) AS sold_today
+            COALESCE((SELECT -SUM(qty) FROM stock_move WHERE item_id = item.id AND day = :day AND type = 'SALE'), 0)
+            - COALESCE((SELECT SUM(m.qty) FROM stock_move m JOIN bill b ON b.id = m.ref_id
+                WHERE m.item_id = item.id AND m.day = :day AND m.type = 'CANCEL' AND b.day = :day), 0) AS sold_today
         FROM item WHERE hidden = 0 ORDER BY sort
         """,
     )

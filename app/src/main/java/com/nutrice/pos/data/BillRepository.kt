@@ -42,7 +42,7 @@ class BillRepository(
             checkoutId?.let { dao.byCheckoutId(it)?.let { bill -> return@withTransaction bill } }
             val at = now()
             val day = at.toLocalDate().toString()
-            db.requireDayOpenForChanges(day)
+            db.requireDayOpenForSales(day)
             cart.groupBy { it.itemId }.forEach { (itemId, lines) ->
                 val available = dao.stockOf(itemId)
                 require(lines.sumOf { it.qty.toLong() } <= available.toLong()) { "${lines.first().name}: only ${available.coerceAtLeast(0)} left. Update the bill and try again." }

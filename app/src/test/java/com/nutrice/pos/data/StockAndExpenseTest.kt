@@ -50,6 +50,7 @@ class StockAndExpenseTest {
 
     @Test
     fun ledgerAddsUpStockInSalesAndCount() = runBlocking {
+        DayRepository(db) { clock }.open(0, "Staff")
         stock.stockIn(mango.id, 40, "Nutrice depot")
         BillRepository(db) { clock }.save(listOf(CartLine(mango.id, mango.name, mango.price, 3)), Payment(PayMethod.CASH, 75, 0), "Staff")
 
@@ -60,6 +61,26 @@ class StockAndExpenseTest {
         assertEquals(-3, stock.adjustTo(mango.id, 34))
         assertEquals(34, mangoRow().stock)
         assertEquals(0, stock.adjustTo(mango.id, 34))
+    }
+
+    @Test
+    fun cancellingAnOlderBillDoesNotLowerTodaysSoldCount() = runBlocking {
+        suspend fun sell(at: LocalDateTime, qty: Int) = BillRepository(db) { at }
+            .save(listOf(CartLine(mango.id, mango.name, mango.price, qty)), Payment(PayMethod.CASH, mango.price * qty, 0), "Staff")
+        stock.stockIn(mango.id, 40, null)
+        val yesterday = clock.minusDays(1)
+        for (at in listOf(yesterday, clock)) DayRepository(db) { at }.open(0, "Staff")
+        val old = sell(yesterday, 2)
+        sell(clock, 5)
+        val wrong = sell(clock, 1)
+
+        BillRepository(db) { clock }.cancel(old.id, "returned")
+        assertEquals(6, mangoRow().soldToday)
+        assertEquals(34, mangoRow().stock)
+
+        BillRepository(db) { clock }.cancel(wrong.id, "wrong item")
+        assertEquals(5, mangoRow().soldToday)
+        assertEquals(35, mangoRow().stock)
     }
 
     @Test

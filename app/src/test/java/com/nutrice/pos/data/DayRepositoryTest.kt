@@ -23,7 +23,7 @@ import org.robolectric.annotation.Config
 class DayRepositoryTest {
 
     private lateinit var db: AppDatabase
-    private val clock = LocalDateTime.of(2026, 10, 4, 21, 30)
+    private var clock = LocalDateTime.of(2026, 10, 4, 21, 30)
     private lateinit var days: DayRepository
     private lateinit var bills: BillRepository
     private lateinit var expenses: ExpenseRepository
@@ -117,6 +117,30 @@ class DayRepositoryTest {
         days.open(300, "Staff")
         assertTrue(runCatching { days.open(300, "Staff") }.isFailure)
         assertTrue(runCatching { days.close("2026-10-03", 0, "Staff") }.isFailure) // never opened
+    }
+
+    @Test
+    fun saleAfterMidnightNeedsTheNewDayOpened() = runBlocking {
+        days.open(100, "Staff")
+        clock = LocalDateTime.of(2026, 10, 5, 0, 5)
+
+        val early = runCatching { bills.save(listOf(mango), Payment(PayMethod.CASH, 50, 0), "Staff") }
+        assertTrue(early.exceptionOrNull()?.message?.contains("5 Oct is not opened yet") == true)
+        assertEquals(0, db.billDao().billsIn("2026").size)
+        assertEquals(100, db.billDao().stockOf(mango.itemId))
+
+        days.open(150, "Staff")
+        assertEquals("05OCT26-M001", bills.save(listOf(mango), Payment(PayMethod.CASH, 50, 0), "Staff").billNo)
+        val z = days.close("2026-10-05", 200, "Staff")
+        assertEquals(200L, expectedCash(z.openingCash, z.cashSales!!, z.cashExpenses!!))
+    }
+
+    @Test
+    fun timeToTomorrowEndsAtMidnight() {
+        clock = LocalDateTime.of(2026, 10, 4, 23, 59, 30)
+        assertEquals(30_000L, days.millisToTomorrow())
+        clock = LocalDateTime.of(2026, 10, 5, 0, 0)
+        assertEquals(24 * 60 * 60 * 1000L, days.millisToTomorrow())
     }
 
     @Test
