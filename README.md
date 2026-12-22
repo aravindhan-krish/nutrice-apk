@@ -62,8 +62,8 @@ flowchart LR
 ### Build and run
 
 ```powershell
-git clone https://github.com/araravindhkrishna-sketch/nutrice.git
-cd nutrice
+git clone https://github.com/aravindhan-krish/nutrice-apk.git
+cd nutrice-apk
 .\gradlew installDebug
 ```
 
