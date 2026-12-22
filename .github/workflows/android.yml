@@ -1,0 +1,56 @@
+name: Android CI
+
+# Runs on every pull request, on every push to main, and by hand from the Actions tab.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# The job only needs to read the code.
+permissions:
+  contents: read
+
+# A newer push to the same branch cancels the older run, to save build minutes.
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v7
+
+      - name: Set up Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - name: Run unit tests
+        run: ./gradlew testDebugUnitTest --continue
+
+      - name: Build release APKs
+        run: ./gradlew assembleRelease
+
+      - name: Save test reports if something failed
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports
+          path: '*/build/reports/tests/'
+          retention-days: 7
+
+      # Signed with this runner's temporary debug key: for test phones only.
+      # It cannot update an app that was installed from another computer.
+      - name: Save the APKs
+        uses: actions/upload-artifact@v7
+        with:
+          name: nutrice-test-apks
+          path: '*/build/outputs/apk/release/*.apk'
+          if-no-files-found: error
+          retention-days: 7
