@@ -34,6 +34,7 @@ class BillRepositoryTest {
             .build()
         repo = BillRepository(db) { clock }
         db.seedMenuIfEmpty()
+        DayRepository(db) { clock }.open(0, "Counter")
         items = db.itemDao().observeVisible().first().associate { it.item.name to it.item }
         items.values.forEach { db.stockDao().insert(StockMoveEntity(itemId = it.id, day = "2026-10-04", qty = 100, type = MoveType.IN, createdAt = 0)) }
     }
@@ -100,6 +101,7 @@ class BillRepositoryTest {
         clock = LocalDateTime.of(2026, 10, 4, 15, 10)
         assertEquals("04OCT26-E002", repo.save(sampleCart, Payment(PayMethod.GPAY, 0, 80), "Counter").billNo)
         clock = LocalDateTime.of(2026, 10, 5, 10, 0)
+        DayRepository(db) { clock }.open(0, "Counter")
         assertEquals("05OCT26-M001", repo.save(sampleCart, Payment(PayMethod.CASH, 80, 0), "Counter").billNo)
     }
 

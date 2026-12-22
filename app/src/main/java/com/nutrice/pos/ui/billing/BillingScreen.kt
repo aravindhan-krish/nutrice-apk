@@ -140,6 +140,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import com.nutrice.pos.data.BusinessDayEntity
 import com.nutrice.pos.ui.ScreenFrame
 import com.nutrice.pos.ui.dayclose.OpenDayCard
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import com.nutrice.pos.ui.theme.Nutrice
@@ -154,11 +155,17 @@ fun BillingScreen(modifier: Modifier = Modifier, onOpenStock: () -> Unit = {}, o
     }
     val app = LocalContext.current.applicationContext as NutriceApp
     val vm: BillingViewModel = viewModel { BillingViewModel(app.db.itemDao(), app.bills, createSavedStateHandle(), app::signedInLabel) }
-    // shortcut: "today" is fixed while Billing is showing; it rolls over when the screen is shown again
+    // rolls over when the screen is shown again, and at midnight while it stays on
     var today by remember { mutableStateOf(app.days.today()) }
     LifecycleStartEffect(Unit) {
         today = app.days.today()
         onStopOrDispose {}
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(app.days.millisToTomorrow().coerceAtLeast(1_000))
+            today = app.days.today()
+        }
     }
     val dayLoad by remember(today) { app.days.observe(today).map { DayLoad(it) } }.collectAsStateWithLifecycle(initialValue = null)
     val scope = rememberCoroutineScope()

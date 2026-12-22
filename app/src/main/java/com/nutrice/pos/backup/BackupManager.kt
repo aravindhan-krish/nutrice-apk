@@ -132,7 +132,7 @@ private val DATABASE_FILES = listOf(DB_NAME, WAL_NAME, "$DB_NAME-shm")
 private fun rollbackDir(context: Context) = File(context.filesDir, "restore-rollback")
 
 /** Runs before Room opens: an interrupted replacement always returns to the previous complete state. */
-fun recoverPendingRestore(context: Context) {
+fun recoverPendingRestore(context: Context, removeJournal: (File) -> Unit = { it.deleteRecursively() }) {
     val rollback = rollbackDir(context)
     if (!File(rollback, "ready").exists()) return
     check(File(rollback, DB_NAME).isFile && File(rollback, PHOTOS).isDirectory) { "Restore recovery is incomplete. Keep the safety backup and contact the owner before recording sales." }
@@ -145,7 +145,9 @@ fun recoverPendingRestore(context: Context) {
     val livePhotos = photosDir(context)
     check(!livePhotos.exists() || livePhotos.deleteRecursively()) { "Could not remove incomplete photos" }
     check(File(rollback, PHOTOS).copyRecursively(livePhotos, overwrite = true)) { "Could not recover previous photos" }
-    check(rollback.deleteRecursively()) { "Could not finish restore recovery" }
+    // The marker goes first: if the app dies while the rest is deleted, the next launch must not see a half-empty journal as pending.
+    check(File(rollback, "ready").delete()) { "Could not finish restore recovery" }
+    removeJournal(rollback)
 }
 
 class BackupManager(

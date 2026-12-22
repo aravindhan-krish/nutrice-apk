@@ -6,6 +6,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.nutrice.pos.data.AppDatabase
 import com.nutrice.pos.data.BillRepository
+import com.nutrice.pos.data.DayRepository
 import com.nutrice.pos.data.BillStatus
 import com.nutrice.pos.data.MoveType
 import com.nutrice.pos.data.StockMoveEntity
@@ -39,6 +40,7 @@ class BillsViewModelTest {
     private val repo = BillRepository(db) { at }
     private val bill = runBlocking {
         db.seedMenuIfEmpty()
+        DayRepository(db) { at }.open(0, "Owner")
         val item = db.itemDao().observeVisible().first().first().item
         db.stockDao().insert(StockMoveEntity(itemId = item.id, day = at.toLocalDate().toString(), qty = 4, type = MoveType.IN, createdAt = 0))
         repo.save(listOf(CartLine(item.id, item.name, item.price, 1)), Payment(PayMethod.CASH, item.price, 0), "Owner")
